@@ -1280,15 +1280,23 @@ function logHTML(e, v) {
   const name = e.seat != null ? v.players[e.seat].name : '';
   let html = esc(e.text.replace(/\.$/, ''));
   if (name && e.text.startsWith(name)) html = `<b>${e.seat === v.you ? 'You' : esc(name)}</b>` + html.slice(esc(name).length);
-  return miniCards(html);
+  return miniCards(html, playerNames(v));
 }
 
+const playerNames = (v) => (v && v.players ? v.players.map((p) => p.name) : []);
+
 // every card named in the activity box and the game log is drawn as a little card
-// ("discarded the A♥" reads fine as "discarded A♥" and keeps the line short)
-function miniCards(html) {
+// ("discarded the A♥" reads fine as "discarded A♥" and keeps the line short).
+// Players' names (escaped, like the text) are left alone, so "Jolly Joker" stays a name, not a card.
+function miniCards(html, names = []) {
+  const kept = [];
+  const keep = (m) => `\u0001${kept.push(m) - 1}\u0001`;
+  const looksLikeCard = (n) => /(10|[2-9AJQK])[♠♥♦♣]|Joker/.test(n);
+  for (const n of [...new Set(names.filter((n) => n && looksLikeCard(n)).map(esc))].sort((a, b) => b.length - a.length)) html = html.split(n).join(keep(n));
   return html
     .replace(/\b[Tt]he (?=(10|[2-9AJQK])[♠♥♦♣]|Joker)/g, '')
-    .replace(/(10|[2-9AJQK])([♠♥♦♣])|Joker/g, (m, rank, suit) => `<span class="mini-card ${suit === '♥' || suit === '♦' ? 'red' : ''}">${m}</span>`);
+    .replace(/(10|[2-9AJQK])([♠♥♦♣])|Joker/g, (m, rank, suit) => `<span class="mini-card ${suit === '♥' || suit === '♦' ? 'red' : ''}">${m}</span>`)
+    .replace(/\u0001(\d+)\u0001/g, (m, i) => kept[i]);
 }
 
 function statusText(v) {
@@ -1409,8 +1417,8 @@ function activityHTML(v) {
     main = main.includes('<span class="say">') ? main.replaceAll('<span class="say">', `<span class="say">${lead}`) : main.replace('<span>', `<span>${lead}`);
   }
   // a mistake of yours (like a Shanghai call that missed) shows above a prompt instead of hiding behind it
-  if (main && f && f.bad) main = `<div class="buy-bar flash bad"><span>${miniCards(esc(f.text))}</span></div>${main}`;
-  if (!main && showFlash) main = `<div class="buy-bar flash tappable ${f.bad ? 'bad' : ''}" ${log}><span>${miniCards(esc(f.text))}</span></div>`;
+  if (main && f && f.bad) main = `<div class="buy-bar flash bad"><span>${miniCards(esc(f.text), playerNames(v))}</span></div>${main}`;
+  if (!main && showFlash) main = `<div class="buy-bar flash tappable ${f.bad ? 'bad' : ''}" ${log}><span>${miniCards(esc(f.text), playerNames(v))}</span></div>`;
   if (!main) {
     const warn = mine && v.phase === 'play' && (lastCardStuck(v) || v.mustPlay.some((id) => v.hand.some((c) => c.id === id)));
     main = `<div class="buy-bar tappable ${mine ? 'ask' : ''} ${warn ? 'warn' : ''}" ${log}><span>${statusText(v)}</span></div>`;
@@ -1735,7 +1743,7 @@ function modalSwitch(snap) {
         'Game log',
         `<div class="log">${[...v.log]
           .reverse()
-          .map((e) => `<div class="${e.kind}">${miniCards(esc(e.text))}</div>`)
+          .map((e) => `<div class="${e.kind}">${miniCards(esc(e.text), playerNames(v))}</div>`)
           .join('')}</div>`
       );
     case 'menu':
