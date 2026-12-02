@@ -2044,6 +2044,18 @@ button.awards-card {
   background: rgba(242, 193, 78, 0.18);
   border: 2px solid var(--gold);
 }
+/* your own turn's Take or Let others buy: white, so gold only ever means buying */
+.buy-bar.ask.mine {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: var(--ink);
+}
+.activity .buy-bar.mine b {
+  color: var(--ink);
+}
+button.take {
+  background: var(--card);
+  color: #1b3b2a;
+}
 .buy-bar.muted-bar {
   color: var(--ink-dim);
 }
@@ -2094,6 +2106,15 @@ button.awards-card {
 .buy-bar.wide .buy-actions .mini-card {
   line-height: 1.1;
   margin-block: -3px;
+}
+/* whose turn it is: a long name is cut so the strip stays one line on a phone */
+.buy-strip .who {
+  display: inline-block;
+  max-width: 6.2em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
 }
 .buy-strip .secs {
   font-weight: 800;

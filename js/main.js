@@ -1381,7 +1381,7 @@ function centerHTML(v, isWild) {
 
 // One place for everything going on: what you need to do (a prompt), else your turn, else something that just
 // happened (shown for a few seconds), else whose turn it is.
-// When a buy choice of yours (Buy / No, Change, Take it, Allow buy) goes away by itself (someone bought the card, the
+// When a buy choice of yours (Buy / No, Change, Take, Let others buy) goes away by itself (someone bought the card, the
 // player took it), the bar that takes its place opens the game log when tapped. A tap meant for the buttons that just
 // went would open it, so for a moment after they go the box ignores taps (see onClick).
 const LOG_HOLD_MS = 500;
@@ -1465,7 +1465,8 @@ function placeInLine(v) {
 }
 
 // Buy / No name the card they're for, so an answer that arrives after that card went can't count for the next one.
-// The Buy button shows the card too ("Buy 8♣"), which is what sets it apart from Allow buy.
+// Buy and your own turn's Take are both on the left and both name the card ("Buy 8♣", "Take 8♣"), so left always means
+// "I want it". Gold is only ever buying (it costs cards); Take is white (`button.take`), on a white bar (`.buy-bar.mine`).
 function buyButtons(top) {
   const off = buyLocked() ? ' disabled' : '';
   return `<button class="primary" data-act="buyAnswer" data-buy="1" data-card="${top.id}"${off}>Buy ${miniCards(esc(cardLabel(top)))}</button>`
@@ -1476,6 +1477,14 @@ function buyButtons(top) {
 // buying opens it's the timer too: the seconds join the words and a solid gold fill drains across the strip over the
 // window's 10 seconds. The words over the gold are a dark copy cut to the fill's width, so every letter reads on
 // whichever color it's on. Timed from when the window opened (a negative delay), so a redraw carries on where it was.
+// Whose turn the question belongs to, at the start of the strip. Left out right after a buy: the strip starts with who
+// bought then, and both wouldn't fit on its one line. A long name is cut (`.who`) for the same reason: a strip that
+// wrapped once the seconds joined it would move the buttons.
+function turnLead(v) {
+  if (recentBuy()) return '';
+  return v.turn === v.you ? '<b>Your turn.</b> ' : `<b><span class="who">${esc(v.players[v.turn].name)}</span>'s turn.</b> `;
+}
+
 function buyStripHTML(say, timed) {
   const words = (secs) => `<span class="say">${say}</span>${secs ? ` <span class="secs"><span data-countdown>${secondsLeft()}</span>s</span>` : ''}`;
   if (!timed) return `<span class="buy-strip"><span class="strip-row">${words(false)}</span></span>`;
@@ -1514,7 +1523,7 @@ function buyBarHTML(v) {
         <span class="buy-actions"><button class="ghost" data-act="buyAnswer" data-buy="clear">Change</button></span></div>`;
     }
     // the seconds join the strip and the gold drains across it, so Buy / No stay where the early question had them
-    return `<div class="buy-bar ask wide"><span class="buy-actions">${buyButtons(top)}</span>${buyStripHTML(buyCostText(v), true)}</div>`;
+    return `<div class="buy-bar ask wide"><span class="buy-actions">${buyButtons(top)}</span>${buyStripHTML(turnLead(v) + buyCostText(v), true)}</div>`;
   }
   // the current player is still choosing: you can already say whether you'd buy it
   if (v.earlyBuy) {
@@ -1527,11 +1536,15 @@ function buyBarHTML(v) {
     }
     // just like the question once buying opens (the same strip, still without its timer), so it reads as one question
     // whose timer turns up later, not a second question
-    return `<div class="buy-bar ask wide"><span class="buy-actions">${buyButtons(top)}</span>${buyStripHTML(buyCostText(v), false)}</div>`;
+    return `<div class="buy-bar ask wide"><span class="buy-actions">${buyButtons(top)}</span>${buyStripHTML(turnLead(v) + buyCostText(v), false)}</div>`;
   }
   if (v.turn === me && v.mustDecide) {
-    return `<div class="buy-bar ask wide"><span class="buy-actions"><button class="primary" data-act="allowBuy">Allow buy</button><button class="ghost" data-act="drawDiscard">Take it</button></span>
-      ${buyStripHTML(`Take ${miniCards(esc(cardLabel(top)))} or let others buy it?`, false)}</div>`;
+    // Take on the left, where Buy is on other people's turns, in a white bar: nothing here is gold, so it can't be
+    // mistaken for the buy question
+    const card = miniCards(esc(cardLabel(top)));
+    const say = recentBuy() ? `Take ${card} or let others buy it?` : `${turnLead(v)}Take it, or let the others buy it?`;
+    return `<div class="buy-bar ask wide mine"><span class="buy-actions"><button class="take" data-act="drawDiscard">Take ${card}</button><button class="ghost" data-act="allowBuy">Let others buy</button></span>
+      ${buyStripHTML(say, false)}</div>`;
   }
   return '';
 }
@@ -3504,7 +3517,7 @@ function rulesModal(o, bots = false) {
     <ul><li>Draw from the deck or take the top discard.</li><li>Lay down your contract (exactly the sets and runs listed). Once you're down you can add cards to anyone's piles, on this turn or later.</li>
     <li>End your turn by discarding one card.</li></ul>
     <h3>Buying</h3>
-    <ul><li>At the start of your turn you choose: <b>Take it</b> (you take the discard) or <b>Allow buy</b>. You can only draw from the deck after allowing others to buy.</li>
+    <ul><li>At the start of your turn you choose: <b>Take</b> (you take the discard) or <b>Let others buy</b>. You can only draw from the deck after letting others buy.</li>
     <li>If you allow it, everyone who can buy gets 10 seconds to say Buy or No (they can answer early, while you decide). If more than one says Buy, the card goes to whoever plays soonest after you. The buyer gets the card plus ${o.buyPenalty} from the deck.</li>
     <li>Changed your mind? Until someone gets the card, you can still take it, and anyone who answered can change their answer.</li>
     <li>When a card is bought, the card underneath is live again (even if it had been Shanghai'd), and you choose again: take it, or allow buying.</li>
@@ -4928,7 +4941,7 @@ const TIPS = {
   takeOrBuy: {
     when: (v) => v.turn === v.you && v.mustDecide,
     at: ['.activity'],
-    html: (v) => `<b>Take it</b> puts the ${esc(cardLabel(v.discardTop))} in your hand. <b>Allow buy</b> lets the others buy it
+    html: (v) => `<b>Take</b> puts the ${esc(cardLabel(v.discardTop))} in your hand. <b>Let others buy</b> lets them buy it
       first (it costs them ${v.options.buyPenalty} extra cards), then you draw from the deck.`,
   },
   buyEarly: {
