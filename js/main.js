@@ -2,7 +2,7 @@ import { HostSession, ClientSession } from './host.js';
 import { joinRoom } from './net.js';
 import { BUY_WINDOW_MS } from './engine.js';
 import { SUITS, SUIT_SYMBOL, RANK_LABEL, cardLabel, isRed, wildTest } from './cards.js';
-import { buildSet, buildRun, addCards, wildSlotFor, fitsAnyMeld, couldBeSet, couldBeRun, arrangeRun, runValue, runPlaces, layoutRun, wildSpots } from './melds.js';
+import { buildSet, buildRun, addCards, swapCards, wildSlotFor, fitsAnyMeld, couldBeSet, couldBeRun, arrangeRun, runValue, runPlaces, layoutRun, wildSpots } from './melds.js';
 import { browserTracker, plainError } from './telemetry.js';
 import { gameAwards, playerFacts } from './awards.js';
 import { MAX_TOUR_PLAYERS, tableRange, moveCount, movesFrom } from './tournament.js';
@@ -4425,7 +4425,9 @@ function playOn(v, meld, cards, isWild, drop = null) {
   };
   const canSwap = cards.length === 1 && wildSlotFor(meld, cards[0], isWild) >= 0;
   const canAdd = !!addCards(meld, cards, isWild);
-  if (!canSwap && !canAdd) return toast(`${cards.map(cardLabel).join(' ')} can't go on that ${meld.type}.`, true);
+  // several cards where some take a joker's place (8♣ 🃏 plus 9♣ 10♣): swap and add in one go
+  const swapsIn = cards.length > 1 && !canAdd && !!swapCards(meld, cards, isWild);
+  if (!canSwap && !canAdd && !swapsIn) return toast(`${cards.map(cardLabel).join(' ')} can't go on that ${meld.type}.`, true);
   if (canSwap && (!canAdd || (drop && drop.onWild))) return done(send({ type: 'swapWild', meldId: meld.id, id: ids[0] }));
   if (canSwap && !drop) {
     ui.wildPrompt = { meldId: meld.id, ids };
@@ -4433,14 +4435,16 @@ function playOn(v, meld, cards, isWild, drop = null) {
     return;
   }
   if (cards.some(isWild) && meld.type === 'run') {
-    const lowOk = addCards(meld, cards, isWild, 'low');
-    const highOk = addCards(meld, cards, isWild, 'high');
+    const fit = swapsIn ? (end) => swapCards(meld, cards, isWild, end)?.meld : (end) => addCards(meld, cards, isWild, end);
+    const lowOk = fit('low');
+    const highOk = fit('high');
     if (lowOk && highOk && lowOk.lo !== highOk.lo) {
-      ui.wildPrompt = { meldId: meld.id, ids };
+      ui.wildPrompt = { meldId: meld.id, ids, swap: swapsIn };
       ui.modal = 'wild';
       return;
     }
   }
+  if (swapsIn) return done(send({ type: 'swapWild', meldId: meld.id, ids }));
   done(send({ type: 'addToMeld', meldId: meld.id, ids }));
 }
 
@@ -5471,7 +5475,7 @@ function onClick(e) {
       ui.modal = null;
       ui.wildPrompt = null;
       if (wp) {
-        const res = send({ type: 'addToMeld', meldId: wp.meldId, ids: wp.ids, wildEnd: t.dataset.end });
+        const res = send({ type: wp.swap ? 'swapWild' : 'addToMeld', meldId: wp.meldId, ids: wp.ids, wildEnd: t.dataset.end });
         if (res.ok) ui.selected.clear();
       }
       return render();

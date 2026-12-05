@@ -144,6 +144,29 @@ export function addCards(meld, cards, isWild, wildEnd = 'high') {
   return null;
 }
 
+// Plays several cards on a run where some of them take the place of its wild cards (8♣ 🃏 plus 9♣ 10♣ makes
+// 8♣ 9♣ 10♣): each real card standing in for a wild swaps in, then the rest go on the ends. Returns the new meld and
+// the wild cards taken out, or null if no card swaps or the rest don't fit. A card that swaps can never go on an end
+// instead (its number is already inside the run), so there's no choice to make.
+export function swapCards(meld, cards, isWild, wildEnd = 'high') {
+  if (meld.type !== 'run') return null;
+  let m = meld;
+  const wilds = [];
+  const rest = [];
+  for (const c of cards) {
+    const i = wildSlotFor(m, c, isWild);
+    if (i < 0) {
+      rest.push(c);
+      continue;
+    }
+    wilds.push(m.cards[i]);
+    m = { ...m, cards: m.cards.map((x, j) => (j === i ? c : x)) };
+  }
+  if (!wilds.length) return null;
+  if (rest.length) m = addCards(m, rest, isWild, wildEnd);
+  return m && { meld: m, wilds, added: rest };
+}
+
 // Could this card be played on any pile, either on the end of it or by swapping out a wild card in a run?
 // This is what makes a discard a Shanghai.
 export function fitsAnyMeld(card, melds, isWild) {

@@ -2,7 +2,7 @@
 // Players are referred to by seat number (0..n-1).
 
 import { makeDecks, shuffle, wildTest, cardPoints, cardLabel } from './cards.js';
-import { buildSet, buildRun, addCards, fitsAnyMeld, placements, wildSlotFor } from './melds.js';
+import { buildSet, buildRun, addCards, fitsAnyMeld, placements, wildSlotFor, swapCards } from './melds.js';
 import { ROUNDS, roundCfg, isLastRound, DEFAULT_OPTIONS, decksFor, contractText } from './rules.js';
 
 // How long players get to decide whether to buy once the current player allows it.
@@ -508,18 +508,29 @@ export function applyAction(state, seat, action) {
       if (!state.laid[seat]) return err('You have to lay down before you can swap out a wild card.');
       const meld = state.melds.find((m) => m.id === action.meldId);
       if (!meld || meld.type !== 'run') return err('You can only swap wild cards out of runs.');
-      const [card] = takeFromHand(state, seat, [action.id]) || [];
-      if (!card) return err("That card isn't in your hand.");
-      const idx = wildSlotFor(meld, card, isWild);
-      if (idx < 0) return err(`The ${cardLabel(card)} doesn't replace a wild card in that run.`);
-      const wild = meld.cards[idx];
-      state.history.push({ kind: 'swap', meld: { ...meld }, cards: [card], wild });
-      meld.cards = meld.cards.map((c, i) => (i === idx ? card : c));
-      removeFromHand(state, seat, [card.id]);
-      state.hands[seat].push(wild);
-      state.mustPlay.push(wild.id);
-      bump(state, seat, 'jokerSwaps');
-      log(state, `${name} swapped the ${cardLabel(card)} into ${state.players[meld.owner].name}'s run and took the ${cardLabel(wild)}.`, 'swap', { seat });
+      // one card (id), or several (ids): the ones standing in for a wild swap in, the rest go on the ends
+      const ids = action.ids || [action.id];
+      const cards = takeFromHand(state, seat, ids);
+      if (!cards || !cards.length) return err(ids.length > 1 ? "Those cards aren't in your hand." : "That card isn't in your hand.");
+      const res = swapCards(meld, cards, isWild, action.wildEnd);
+      if (!res) {
+        if (cards.length === 1) return err(`The ${cardLabel(cards[0])} doesn't replace a wild card in that run.`);
+        return err(`${cards.map(cardLabel).join(' ')} can't go on that run.`);
+      }
+      const left = [...state.hands[seat].filter((c) => !ids.includes(c.id)), ...res.wilds];
+      if (left.length === 1 && !canGoOutWith(left[0], state.melds.map((m) => (m === meld ? { ...meld, ...res.meld } : m)), isWild))
+        return err(strandedError(left[0], 'Playing that'));
+      state.history.push({ kind: 'swap', meld: { ...meld }, cards, wilds: res.wilds, added: res.added.length });
+      Object.assign(meld, res.meld);
+      removeFromHand(state, seat, ids);
+      state.hands[seat].push(...res.wilds);
+      state.mustPlay.push(...res.wilds.map((w) => w.id));
+      state.turnPlays += res.added.length;
+      bump(state, seat, 'jokerSwaps', res.wilds.length);
+      const owner = state.players[meld.owner].name;
+      const took = res.wilds.map(cardLabel).join(' ');
+      if (cards.length === 1) log(state, `${name} swapped the ${cardLabel(cards[0])} into ${owner}'s run and took the ${took}.`, 'swap', { seat });
+      else log(state, `${name} played ${cards.map(cardLabel).join(' ')} on ${owner}'s run and took the ${took}.`, 'swap', { seat });
       return { ok: true };
     }
 
@@ -571,10 +582,13 @@ export function applyAction(state, seat, action) {
         state.laid[seat] = false;
       } else if (h.kind === 'swap') {
         Object.assign(state.melds.find((m) => m.id === h.meld.id), h.meld);
-        removeFromHand(state, seat, [h.wild.id]);
-        state.mustPlay = state.mustPlay.filter((id) => id !== h.wild.id);
+        // saves from before several cards could swap at once hold one wild
+        const wildIds = (h.wilds || [h.wild]).map((w) => w.id);
+        removeFromHand(state, seat, wildIds);
+        state.mustPlay = state.mustPlay.filter((id) => !wildIds.includes(id));
         state.hands[seat].push(...h.cards);
-        bump(state, seat, 'jokerSwaps', -1);
+        state.turnPlays -= h.added || 0;
+        bump(state, seat, 'jokerSwaps', -wildIds.length);
         log(state, `${name} took back their swap.`, 'undo', { seat });
         return { ok: true };
       } else {

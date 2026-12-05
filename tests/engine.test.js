@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSet, buildRun, addCards, fitsAnyMeld, runHi, placements, couldBeSet, couldBeRun, arrangeRun, layoutRun, runPlaces, wildSpots } from '../js/melds.js';
+import { buildSet, buildRun, addCards, fitsAnyMeld, runHi, placements, couldBeSet, couldBeRun, arrangeRun, layoutRun, runPlaces, wildSpots, swapCards } from '../js/melds.js';
 import { wildTest } from '../js/cards.js';
 import { ROUNDS } from '../js/rules.js';
 import { createGame, applyAction, endIfPastLastRound, viewFor, totals, nextRound, buyTimeout, buyAsking, mustDecideOnDiscard, startRound, endRoundNoWinner, buyEligible } from '../js/engine.js';
@@ -372,6 +372,51 @@ test('swapping a natural card for a wild in a run, which then must be played', (
   assert.ok(applyAction(g, 0, { type: 'addToMeld', meldId: run.id, ids: [joker.id] }).ok);
   assert.ok(applyAction(g, 0, { type: 'discard', id: p0[9].id }).ok);
   assert.equal(g.stats[0].jokerSwaps, 1, 'a swap that was undone does not count');
+});
+
+test('several cards at once: the ones standing in for a joker swap in, the rest go on the ends', () => {
+  // 8C J 10C on the table; 9C and JC take the joker's place and go on the high end in one go
+  const run = { id: 1, owner: 0, type: 'run', suit: 'C', lo: 8, cards: [c(8, 'C'), J(), c(10, 'C')] };
+  const res = swapCards(run, [c(11, 'C'), c(9, 'C')], isWild);
+  assert.deepEqual(res.meld.cards.map((x) => x.r), [8, 9, 10, 11]);
+  assert.equal(res.wilds.length, 1);
+  assert.equal(res.added.length, 1);
+  assert.equal(swapCards(run, [c(11, 'C'), c(12, 'C')], isWild), null, 'nothing swaps: an ordinary add');
+  // the end of a run: 6C 7C 8C J plus 9C 10C
+  const end = { id: 3, owner: 0, type: 'run', suit: 'C', lo: 6, cards: [c(6, 'C'), c(7, 'C'), c(8, 'C'), J()] };
+  assert.deepEqual(swapCards(end, [c(9, 'C'), c(10, 'C')], isWild).meld.cards.map((x) => x.r), [6, 7, 8, 9, 10]);
+  assert.equal(swapCards(run, [c(9, 'C'), c(13, 'C')], isWild), null, 'the KC still has a gap');
+  // two jokers, both taken
+  const two = { id: 2, owner: 0, type: 'run', suit: 'C', lo: 8, cards: [c(8, 'C'), J(), c(10, 'C'), J(), c(12, 'C')] };
+  const both = swapCards(two, [c(9, 'C'), c(11, 'C')], isWild);
+  assert.deepEqual(both.meld.cards.map((x) => x.r), [8, 9, 10, 11, 12]);
+  assert.equal(both.wilds.length, 2);
+});
+
+test('swapping several cards into a run in one move, and undoing it', () => {
+  const p0 = [c(8, 'C'), c(0, 'J'), c(10, 'C'), c(5, 'S'), c(5, 'H'), c(5, 'D'), c(9, 'C'), c(11, 'C'), c(0, 'J'), c(3, 'D'), c(12, 'S')];
+  const p1 = [c(2, 'H'), c(3, 'C'), c(6, 'C'), c(7, 'C')];
+  const g = rigged([p0, p1]);
+  g.round = 1; // 1 set + 1 run
+  deckDraw(g, 0);
+  // lays down 8C J 10C JC
+  assert.ok(applyAction(g, 0, { type: 'layDown', groups: [{ type: 'run', ids: [p0[0].id, p0[1].id, p0[2].id, p0[7].id] }, { type: 'set', ids: [p0[3].id, p0[4].id, p0[5].id] }] }).ok);
+  const run = g.melds.find((m) => m.type === 'run');
+  assert.deepEqual(run.cards.map((x) => x.r), [8, 0, 10, 11]);
+  const before = g.hands[0].length;
+  // 9C swaps for the joker and the other joker goes on an end
+  assert.ok(applyAction(g, 0, { type: 'swapWild', meldId: run.id, ids: [p0[6].id, p0[8].id], wildEnd: 'high' }).ok);
+  assert.deepEqual(run.cards.map((x) => x.r), [8, 9, 10, 11, 0]);
+  assert.equal(g.hands[0].length, before - 1, 'two cards out, the joker in');
+  assert.equal(g.stats[0].jokerSwaps, 1);
+  assert.match(g.log[g.log.length - 1].text, /played 9♣ Joker on .*run and took the Joker/);
+  const d = applyAction(g, 0, { type: 'discard', id: p0[10].id });
+  assert.match(d.error, /wild card you swapped/);
+  assert.ok(applyAction(g, 0, { type: 'undo' }).ok);
+  assert.deepEqual(run.cards.map((x) => x.r), [8, 0, 10, 11]);
+  assert.equal(g.hands[0].length, before);
+  assert.equal(g.mustPlay.length, 0);
+  assert.equal(g.stats[0].jokerSwaps, 0);
 });
 
 test('staging partial groups', () => {
