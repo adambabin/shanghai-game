@@ -932,8 +932,8 @@ html:has(.game) body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  /* fixed widths so changing labels never nudge the row sideways */
-  width: 86px;
+  /* fixed widths so changing labels never nudge the row sideways (a little wider than the bigger cards on big screens) */
+  width: max(86px, calc(var(--cw) + 8px));
   white-space: nowrap;
   gap: 3px;
   font-size: 12px;
@@ -3857,6 +3857,50 @@ svg.arrow.down {
   font-size: 9px;
   padding: 1px 6px;
   vertical-align: 1px;
+}
+
+/* ---------- tablets held sideways, laptops and big screens ----------
+   Phones never match these (held sideways they're under 520px tall). The deck row, activity box and your hand keep to
+   a column down the middle, so the buy bar's two buttons and Hide / Sort sit by the cards instead of at the far edges;
+   the table keeps the full width for piles. Taller screens get bigger cards. (Sizes stay plain px: layoutHand() reads
+   --cw / --ch as numbers.) */
+@media (min-width: 900px) and (min-height: 600px) {
+  .bottom {
+    padding-left: max(0px, calc((100% - 940px) / 2));
+    padding-right: max(0px, calc((100% - 940px) / 2));
+    /* the shade under your cards runs the full width, not just the column's (where its edges would show) */
+    background-image: linear-gradient(transparent 40%, rgba(0, 0, 0, 0.3));
+  }
+  .hand-area {
+    background: none;
+  }
+  /* the scores between rounds come up over that column, as wide as it, so the activity box doesn't peek out beside them */
+  .result-sheet .modal {
+    max-width: 940px;
+  }
+}
+@media (min-width: 1000px) and (min-height: 860px) {
+  :root {
+    --cw: 88px;
+    --ch: 124px;
+    --sw: 48px;
+    --sh: 68px;
+  }
+}
+@media (min-width: 1400px) and (min-height: 1000px) {
+  :root {
+    --cw: 100px;
+    --ch: 141px;
+    --sw: 54px;
+    --sh: 76px;
+  }
+  .bottom {
+    padding-left: max(0px, calc((100% - 1080px) / 2));
+    padding-right: max(0px, calc((100% - 1080px) / 2));
+  }
+  .result-sheet .modal {
+    max-width: 1080px;
+  }
 }
 
 /* ---------- phones held sideways ----------
