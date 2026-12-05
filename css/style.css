@@ -3862,9 +3862,14 @@ svg.arrow.down {
 /* ---------- tablets held sideways, laptops and big screens ----------
    Phones never match these (held sideways they're under 520px tall). The deck row, activity box and your hand keep to
    a column down the middle, so the buy bar's two buttons and Hide / Sort sit by the cards instead of at the far edges;
-   the table keeps the full width for piles. Taller screens get bigger cards. (Sizes stay plain px: layoutHand() reads
-   --cw / --ch as numbers.) */
+   the table keeps the full width for piles. Cards and the things around them grow in steps as the screen does,
+   the cards laid down on the table most of all (on a phone they're kept small to fit). (Sizes stay plain px:
+   layoutHand() reads --cw / --ch as numbers.) */
 @media (min-width: 900px) and (min-height: 600px) {
+  :root {
+    --sw: 56px;
+    --sh: 79px;
+  }
   .bottom {
     padding-left: max(0px, calc((100% - 940px) / 2));
     padding-right: max(0px, calc((100% - 940px) / 2));
@@ -3878,21 +3883,104 @@ svg.arrow.down {
   .result-sheet .modal {
     max-width: 940px;
   }
+  .owner-row .who {
+    font-size: 13px;
+  }
+  /* each player's piles side by side, wrapping onto the next line, rather than one player a line with the felt to the
+     right of them empty */
+  .table {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    column-gap: 28px;
+  }
+  .owner-row {
+    min-width: 0;
+    max-width: 100%;
+  }
 }
 @media (min-width: 1000px) and (min-height: 860px) {
   :root {
-    --cw: 88px;
-    --ch: 124px;
-    --sw: 48px;
-    --sh: 68px;
+    --cw: 92px;
+    --ch: 130px;
+    --sw: 60px;
+    --sh: 85px;
+  }
+  .topbar {
+    padding: 10px 16px;
+  }
+  .topbar .round {
+    font-size: 13px;
+  }
+  .topbar .contract {
+    font-size: 19px;
+  }
+  .icon-btn {
+    padding: 8px 13px;
+    font-size: 16px;
+  }
+  .players {
+    gap: 8px;
+    padding: 10px 16px;
+  }
+  .chip {
+    min-width: 104px;
+    padding: 7px 11px;
+    font-size: 13px;
+  }
+  .chip .pname {
+    font-size: 16px;
+  }
+  .table {
+    padding: 6px 16px 10px;
+    gap: 10px;
+  }
+  .melds {
+    gap: 10px;
+  }
+  .table-contract {
+    font-size: 48px;
+  }
+  .pile {
+    font-size: 13px;
+  }
+  .buy-bar {
+    font-size: 16px;
+  }
+  .buy-bar.wide .buy-actions button {
+    padding: 11px 0;
+    font-size: 19px;
+  }
+  .buy-strip {
+    font-size: 14px;
+    line-height: 19px;
+  }
+  .shanghai-btn {
+    padding: 14px 12px;
+    font-size: 19px;
+  }
+  .shanghai-btn.armed {
+    font-size: 17px;
+  }
+  .center-actions {
+    width: 166px;
+  }
+  .chat-btn {
+    width: 54px;
+    height: 54px;
+    font-size: 25px;
+  }
+  .hand-buttons button,
+  .dock-toggle {
+    font-size: 15px;
   }
 }
 @media (min-width: 1400px) and (min-height: 1000px) {
   :root {
-    --cw: 100px;
-    --ch: 141px;
-    --sw: 54px;
-    --sh: 76px;
+    --cw: 104px;
+    --ch: 147px;
+    --sw: 68px;
+    --sh: 96px;
   }
   .bottom {
     padding-left: max(0px, calc((100% - 1080px) / 2));
@@ -3900,6 +3988,51 @@ svg.arrow.down {
   }
   .result-sheet .modal {
     max-width: 1080px;
+  }
+  .topbar .round {
+    font-size: 14px;
+  }
+  .topbar .contract {
+    font-size: 21px;
+  }
+  .chip {
+    min-width: 116px;
+    padding: 8px 13px;
+    font-size: 14px;
+  }
+  .chip .pname {
+    font-size: 18px;
+  }
+  .owner-row .who {
+    font-size: 14px;
+  }
+  .buy-bar {
+    font-size: 17px;
+  }
+  .buy-bar.wide .buy-actions button {
+    font-size: 20px;
+  }
+  .buy-strip {
+    font-size: 15px;
+    line-height: 20px;
+  }
+  .shanghai-btn {
+    font-size: 21px;
+  }
+  .shanghai-btn.armed {
+    font-size: 19px;
+  }
+  .center-actions {
+    width: 184px;
+  }
+  .chat-btn {
+    width: 58px;
+    height: 58px;
+    font-size: 27px;
+  }
+  .hand-buttons button,
+  .dock-toggle {
+    font-size: 16px;
   }
 }
 
