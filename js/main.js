@@ -3870,7 +3870,9 @@ function placeSpots(hand) {
   // the row's inside edge: its side padding is only there for the groups' glow
   const right = row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight);
   const groups = [...row.querySelectorAll('.staged')];
-  const need = n * 92 + (n - 1) * 8;
+  // each tile's width comes from the CSS (--spot-w: wider with the bigger staged cards on big screens)
+  const tile = parseFloat(getComputedStyle(row).getPropertyValue('--spot-w')) || 92;
+  const need = n * tile + (n - 1) * 8;
   // no room after the last group: an empty space the spots' width goes at the end of the row, and the row scrolls just
   // enough to show it. The space goes when the cards are put back or the page redraws, and the row slides back by itself.
   let room = row.querySelector('.spot-room');
