@@ -3960,6 +3960,30 @@ svg.arrow.down {
   .spots-float.tiles .new-group .plus {
     font-size: 30px;
   }
+  /* the scores: wide enough that every round's contract fits on one line, so the rows are all one height */
+  .modal:has(table.scores) {
+    max-width: 860px;
+  }
+  table.scores th:first-child,
+  table.scores td:first-child {
+    width: 9.5em;
+    white-space: nowrap;
+  }
+  table.scores {
+    min-width: calc(9.5em + var(--n, 4) * 3.9em);
+    font-size: 16px;
+  }
+  table.scores th,
+  table.scores td {
+    padding: 8px 4px;
+  }
+  table.scores th {
+    font-size: 14px;
+  }
+  table.scores th:first-child,
+  table.scores td:first-child {
+    font-size: 15px;
+  }
 }
 @media (min-width: 1000px) and (min-height: 860px) {
   :root {
@@ -4123,6 +4147,53 @@ svg.arrow.down {
   }
   .new-group {
     font-size: 18px;
+  }
+}
+
+/* ---------- the chat beside the game (big screens, body.chat-docked, set by syncChatSheet) ----------
+   A column down the right side about as wide as a streaming site's chat. The game, its pop-ups and the scores between
+   rounds make room for it; nothing dims the game, and the "Go to game" bar is left out since the game is in view. */
+body.chat-docked {
+  --chat-w: 340px;
+}
+body.chat-docked .game {
+  margin-right: var(--chat-w);
+}
+body.chat-docked .overlay,
+body.chat-docked .result-sheet,
+body.chat-docked .peek-bar,
+body.chat-docked .shout {
+  right: var(--chat-w);
+}
+body.chat-docked #chat-sheet .chat-backdrop,
+body.chat-docked #chat-sheet .chat-turn {
+  display: none;
+}
+body.chat-docked #chat-sheet .chat-panel {
+  top: 0;
+  left: auto;
+  width: var(--chat-w);
+  height: auto;
+  max-width: none;
+  margin: 0;
+  border-radius: 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: none;
+  animation: chat-dock-in 0.2s ease-out;
+}
+@keyframes chat-dock-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+/* the quick reactions wrap onto a few lines rather than scroll sideways (awkward with a mouse) */
+body.chat-docked .chat-quick {
+  flex-wrap: wrap;
+  overflow-x: visible;
+}
+@media (prefers-reduced-motion: reduce) {
+  body.chat-docked #chat-sheet .chat-panel {
+    animation: none;
   }
 }
 

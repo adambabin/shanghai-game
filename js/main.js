@@ -2527,7 +2527,33 @@ function chatRefused(error, text = '') {
   fillChatSheet(true);
 }
 
+// Big screens (a laptop, or a tablet held sideways): the chat sits down the right side beside the game rather than over
+// it, so it can stay open while you play. The game makes room for it (body.chat-docked), nothing points you back to the
+// game, and tips don't wait for it. Whether it's open there is remembered (store chatDock), and in a game with other
+// people it opens by itself the first time you see that game. Phones keep the sheet that comes up from the bottom.
+const CHAT_DOCK_MQ = matchMedia('(min-width: 1200px) and (min-height: 600px)');
+const chatDocks = () => CHAT_DOCK_MQ.matches;
+// the chat is open and in the way of the game (the sheet over it, not the panel beside it)
+const chatCovers = () => ui.chatOpen && !chatDocks();
+CHAT_DOCK_MQ.addEventListener('change', () => {
+  // made small, a chat left open would cover the game
+  if (!chatDocks()) ui.chatOpen = false;
+  render();
+});
+// opens the chat beside the game in a game with other people, once per game, unless you closed it there before
+function autoDockChat() {
+  const snap = ui.snap;
+  if (!chatDocks() || ui.chatOpen || !snap || !snap.view || !snap.lobby || !store.get('chatDock', true)) return;
+  const key = handGameKey() || 'game';
+  if (ui.chatDockedFor === key) return;
+  ui.chatDockedFor = key;
+  if (snap.lobby.seats.filter((s) => !s.bot).length < 2) return;
+  ui.chatOpen = true;
+  markChatSeen();
+}
+
 function openChat(highlight = null) {
+  if (chatDocks()) store.set('chatDock', true);
   ui.chatOpen = true;
   ui.chatPops = [];
   ui.chatMore = 0;
@@ -2540,6 +2566,7 @@ function openChat(highlight = null) {
   render();
 }
 function closeChat() {
+  if (chatDocks()) store.set('chatDock', false);
   ui.chatOpen = false;
   ui.reactPick = null;
   ui.chatWho = null;
@@ -2557,9 +2584,18 @@ const GEAR_ICON = `<svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"
   1.65 0 0 0-1.51 1z"/></svg>`;
 const X_ICON = '<svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
 
+function chatQuickHTML() {
+  return [...ui.quickEmoji.map((e) => `<button class="emo" data-chat="emoji">${esc(e)}</button>`),
+    ...ui.quickSayings.map((t) => `<button class="say" data-chat="saying">${esc(t)}</button>`)].join('');
+}
+
 function syncChatSheet() {
   let sheet = document.getElementById('chat-sheet');
-  const show = ui.chatOpen && ui.snap && ui.snap.view && (!ui.modal || (CHAT_OVER_MODALS.includes(ui.modal) && chatCovered(ui.snap.view)));
+  autoDockChat();
+  // beside the game it stays open over every pop-up too (they open in the room left of it)
+  const show = ui.chatOpen && ui.snap && ui.snap.view &&
+    (chatDocks() || !ui.modal || (CHAT_OVER_MODALS.includes(ui.modal) && chatCovered(ui.snap.view)));
+  document.body.classList.toggle('chat-docked', !!show && chatDocks());
   if (!show) {
     if (sheet) {
       // a half-typed message waits for the chat to open again
@@ -2571,14 +2607,17 @@ function syncChatSheet() {
     return;
   }
   if (sheet) {
+    // changed in Settings while the chat stayed open beside the game
+    const row = sheet.querySelector('.chat-quick');
+    const quick = chatQuickHTML();
+    if (row.dataset.html !== quick) row.innerHTML = row.dataset.html = quick;
     markChatTabs(sheet);
     markChatTurn(sheet);
     return markChatAway(sheet);
   }
   sheet = document.createElement('div');
   sheet.id = 'chat-sheet';
-  const quick = [...ui.quickEmoji.map((e) => `<button class="emo" data-chat="emoji">${esc(e)}</button>`),
-    ...ui.quickSayings.map((t) => `<button class="say" data-chat="saying">${esc(t)}</button>`)].join('');
+  const quick = chatQuickHTML();
   // one time: these can be changed (shown in the sheet itself, since tips wait while the chat is open)
   const seen = store.get('tipsSeen', []);
   // Tables (BETA): the first time there are tabs, what each one is (the quick reactions line waits for another time)
@@ -2602,7 +2641,7 @@ function syncChatSheet() {
       ${tip ? `<p class="chat-tip">You can change these quick reactions in Settings, or tap <span class="tip-icon">${GEAR_ICON}</span> up top.</p>` : ''}
       ${reactTip ? '<p class="chat-tip">Double-tap a message to react to it.</p>' : ''}
       <p class="chat-away"></p>
-      <div class="chat-quick">${quick}</div>
+      <div class="chat-quick" data-html="${esc(quick)}">${quick}</div>
       <form class="chat-compose"><input data-field="chatText" maxlength="${CHAT_MAX}" placeholder="Say something…" autocomplete="off" enterkeyhint="send"
         aria-label="Message"><button class="primary">Send</button></form>
     </div>`;
@@ -2754,7 +2793,8 @@ function swipeToClose(panel) {
   panel.addEventListener('touchstart', (e) => {
     const t = e.target;
     const list = t.closest('.chat-msgs');
-    if (e.touches.length !== 1 || t.closest('.chat-quick, .chat-compose, .react-pick, .react-scrim') || (list && list.scrollTop > 0)) return (start = null);
+    if (chatDocks() || e.touches.length !== 1 || t.closest('.chat-quick, .chat-compose, .react-pick, .react-scrim') || (list && list.scrollTop > 0))
+      return (start = null);
     start = { y: e.touches[0].clientY, x: e.touches[0].clientX, list, dragging: false };
     last = [[e.timeStamp, start.y]];
   }, { passive: true });
@@ -3215,7 +3255,12 @@ function fitChatSheet() {
   if (!panel || !vv) return;
   const typing = document.activeElement && document.activeElement.matches('#chat-sheet input');
   if (!typing) {
-    panel.style.top = panel.style.bottom = panel.style.maxHeight = '';
+    panel.style.top = panel.style.bottom = panel.style.maxHeight = panel.style.height = '';
+    return;
+  }
+  // beside the game (a big tablet's keyboard): the whole column, down to the top of the keyboard
+  if (chatDocks()) {
+    Object.assign(panel.style, { top: `${vv.offsetTop}px`, bottom: 'auto', maxHeight: '', height: `${vv.height}px` });
     return;
   }
   const top = safeTop();
@@ -3346,7 +3391,6 @@ function syncFeedbackSheet() {
   sheet.innerHTML = feedbackModal();
   sheet.addEventListener('click', onClick);
   sheet.addEventListener('change', onChange);
-  sheet.addEventListener('keydown', onKey);
   document.body.appendChild(sheet);
 }
 
@@ -5003,8 +5047,8 @@ function placeGuide() {
   if (!inGame) ui.tour = null;
   // a tip stays up while its moment lasts, unless dismissed
   // tips wait while a pop-up or the chat is open
-  if (ui.tip && (!inGame || ui.modal || ui.chatOpen || !TIPS[ui.tip].when(v))) ui.tip = null;
-  if (inGame && ui.tour == null && !ui.tip && !ui.modal && !ui.chatOpen && !store.get('tipsOff', false)) {
+  if (ui.tip && (!inGame || ui.modal || chatCovers() || !TIPS[ui.tip].when(v))) ui.tip = null;
+  if (inGame && ui.tour == null && !ui.tip && !ui.modal && !chatCovers() && !store.get('tipsOff', false)) {
     const seen = store.get('tipsSeen', []);
     const key = Object.keys(TIPS).find((k) => !seen.includes(k) && TIPS[k].when(v));
     if (key) {
@@ -5307,7 +5351,8 @@ function onClick(e) {
       if (!ui.chatPopups) ui.chatPops = [];
       return render();
     case 'chat':
-      return openChat();
+      // beside the game, the 💬 closes it again too
+      return ui.chatOpen && chatDocks() ? closeChat() : openChat();
     case 'quickEmoji':
       ui.quickEdit = { kind: 'emoji', i: Number(t.dataset.i) };
       return render();
@@ -5501,7 +5546,7 @@ function onChange(e) {
 function onKey(e) {
   if (e.key === 'Enter' && e.target.dataset.field === 'joinCode') startJoin();
   if (e.key === 'Escape' && ui.chatOpen && ui.reactPick != null) return closeReactPick();
-  if (e.key === 'Escape' && ui.chatOpen) return closeChat();
+  if (e.key === 'Escape' && ui.chatOpen && !(chatDocks() && ui.modal)) return closeChat();
   if (e.key === 'Escape' && ui.modal) {
     ui.modal = null;
     render();
@@ -5515,7 +5560,8 @@ $app.addEventListener('scroll', (e) => {
 $app.addEventListener('click', onClick);
 $app.addEventListener('input', onInput);
 $app.addEventListener('change', onChange);
-$app.addEventListener('keydown', onKey);
+// on the whole page, so Escape closes a pop-up or the chat wherever the focus is (the chat and the feedback form sit outside #app)
+document.addEventListener('keydown', onKey);
 $app.addEventListener('pointerdown', onPointerDown);
 $app.addEventListener('touchstart', onHandTouchStart, { passive: true });
 $app.addEventListener('touchmove', onHandTouchMove, { passive: false });
