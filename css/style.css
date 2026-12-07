@@ -3861,7 +3861,8 @@ svg.arrow.down {
 
 /* ---------- tablets held sideways, laptops and big screens ----------
    Phones never match these (held sideways they're under 520px tall). The deck row, activity box and your hand keep to
-   a column down the middle, so the buy bar's two buttons and Hide / Sort sit by the cards instead of at the far edges;
+   a column down the middle (of the room left of the chat, when it's beside the game: the padding's % is of the whole
+   game's width), so the buy bar's two buttons and Hide / Sort sit by the cards instead of at the far edges;
    the table keeps the full width for piles. Cards and the things around them grow in steps as the screen does,
    the cards laid down on the table most of all (on a phone they're kept small to fit). (Sizes stay plain px:
    layoutHand() reads --cw / --ch as numbers.) */
@@ -3871,8 +3872,8 @@ svg.arrow.down {
     --sh: 79px;
   }
   .bottom {
-    padding-left: max(0px, calc((100% - 940px) / 2));
-    padding-right: max(0px, calc((100% - 940px) / 2));
+    padding-left: max(0px, calc((100% - var(--chat-w, 0px) - 940px) / 2));
+    padding-right: max(0px, calc((100% - var(--chat-w, 0px) - 940px) / 2));
     /* the shade under your cards runs the full width, not just the column's (where its edges would show) */
     background-image: linear-gradient(transparent 40%, rgba(0, 0, 0, 0.3));
   }
@@ -4083,8 +4084,8 @@ svg.arrow.down {
     --sh: 96px;
   }
   .bottom {
-    padding-left: max(0px, calc((100% - 1080px) / 2));
-    padding-right: max(0px, calc((100% - 1080px) / 2));
+    padding-left: max(0px, calc((100% - var(--chat-w, 0px) - 1080px) / 2));
+    padding-right: max(0px, calc((100% - var(--chat-w, 0px) - 1080px) / 2));
   }
   .result-sheet .modal {
     max-width: 1080px;
@@ -4151,15 +4152,20 @@ svg.arrow.down {
 }
 
 /* ---------- the chat beside the game (big screens, body.chat-docked, set by syncChatSheet) ----------
-   A column down the right side about as wide as a streaming site's chat. The game, its pop-ups and the scores between
+   A column down the right side about as wide as a streaming site's chat, under the game's top bar (which keeps the full
+   width; --chat-top is where it ends, placeDockedChat()). The rest of the game, its pop-ups and the scores between
    rounds make room for it; nothing dims the game, and the "Go to game" bar is left out since the game is in view. */
 body.chat-docked {
   --chat-w: 340px;
 }
-body.chat-docked .game {
+body.chat-docked .game > :is(.watch-bar, .players, .note-anchor, .table, .bottom) {
   margin-right: var(--chat-w);
 }
-body.chat-docked .overlay,
+/* a pop-up dims the whole game, top bar included, and sits in the middle of the room left of the chat (which stays
+   above the dimming) */
+body.chat-docked .overlay {
+  padding-right: calc(16px + var(--chat-w));
+}
 body.chat-docked .result-sheet,
 body.chat-docked .peek-bar,
 body.chat-docked .shout {
@@ -4170,7 +4176,7 @@ body.chat-docked #chat-sheet .chat-turn {
   display: none;
 }
 body.chat-docked #chat-sheet .chat-panel {
-  top: 0;
+  top: var(--chat-top, 0px);
   left: auto;
   width: var(--chat-w);
   height: auto;

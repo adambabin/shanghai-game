@@ -2584,6 +2584,13 @@ const GEAR_ICON = `<svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"
   1.65 0 0 0-1.51 1z"/></svg>`;
 const X_ICON = '<svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
 
+// Beside the game the chat starts under the game's top bar, which runs the full width (its height changes with the red
+// banner and the iPhone's clock strip, so it's measured)
+function placeDockedChat() {
+  const bar = document.body.classList.contains('chat-docked') && $app.querySelector('.game > .topbar');
+  document.body.style.setProperty('--chat-top', bar ? `${Math.round(bar.getBoundingClientRect().bottom)}px` : '0px');
+}
+
 function chatQuickHTML() {
   return [...ui.quickEmoji.map((e) => `<button class="emo" data-chat="emoji">${esc(e)}</button>`),
     ...ui.quickSayings.map((t) => `<button class="say" data-chat="saying">${esc(t)}</button>`)].join('');
@@ -2596,6 +2603,7 @@ function syncChatSheet() {
   const show = ui.chatOpen && ui.snap && ui.snap.view &&
     (chatDocks() || !ui.modal || (CHAT_OVER_MODALS.includes(ui.modal) && chatCovered(ui.snap.view)));
   document.body.classList.toggle('chat-docked', !!show && chatDocks());
+  placeDockedChat();
   if (!show) {
     if (sheet) {
       // a half-typed message waits for the chat to open again
@@ -3260,7 +3268,8 @@ function fitChatSheet() {
   }
   // beside the game (a big tablet's keyboard): the whole column, down to the top of the keyboard
   if (chatDocks()) {
-    Object.assign(panel.style, { top: `${vv.offsetTop}px`, bottom: 'auto', maxHeight: '', height: `${vv.height}px` });
+    const under = parseFloat(getComputedStyle(document.body).getPropertyValue('--chat-top')) || 0;
+    Object.assign(panel.style, { top: `${vv.offsetTop + under}px`, bottom: 'auto', maxHeight: '', height: `${vv.height - under}px` });
     return;
   }
   const top = safeTop();
@@ -5587,6 +5596,7 @@ window.addEventListener('resize', () => {
   placePeekBar();
   placeChatPops();
   placeGuide();
+  placeDockedChat();
   unscrollGame();
 });
 // The game screen is exactly the screen's height and never scrolls the page. An iPhone turned sideways and back can
