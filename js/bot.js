@@ -111,33 +111,74 @@ function planHand(hand, round, isWild) {
   }
 
   if (cfg.runs) {
-    const windows = [];
-    for (const suit of ['S', 'H', 'D', 'C']) {
-      const byVal = new Map();
-      for (const c of naturals) {
-        if (c.s !== suit) continue;
-        if (!byVal.has(runValue(c))) byVal.set(runValue(c), c);
-      }
-      for (let start = 2; start + RUN_MIN - 1 <= 14; start++) {
-        const cards = [];
-        for (let v = start; v < start + RUN_MIN; v++) if (byVal.has(v) && !cards.includes(byVal.get(v))) cards.push(byVal.get(v));
-        if (cards.length >= 2) windows.push({ suit, start, cards });
-      }
-    }
-    windows.sort((a, b) => b.cards.length - a.cards.length);
-    const chosen = [];
-    for (const w of windows) {
-      if (chosen.length >= cfg.runs + 1) break;
-      if (chosen.some((o) => o.cards.some((c) => w.cards.includes(c)))) continue;
-      chosen.push(w);
-    }
-    chosen.forEach((w, wi) => {
+    runWindows(naturals, cfg.runs + 1).forEach((w, wi) => {
       let v = [0, 2, 6, 9, 12][w.cards.length];
       if (wi >= cfg.runs) v *= 0.6;
       for (const c of w.cards) value.set(c.id, Math.max(value.get(c.id) || 0, v));
     });
   }
   return value;
+}
+
+// The most promising partial runs: run-length windows of one suit holding 2 or more real cards, fullest first, no card
+// in two of them, at most `max`
+function runWindows(naturals, max) {
+  const windows = [];
+  for (const suit of ['S', 'H', 'D', 'C']) {
+    const byVal = new Map();
+    for (const c of naturals) {
+      if (c.s !== suit) continue;
+      if (!byVal.has(runValue(c))) byVal.set(runValue(c), c);
+    }
+    for (let start = 2; start + RUN_MIN - 1 <= 14; start++) {
+      const cards = [];
+      for (let v = start; v < start + RUN_MIN; v++) if (byVal.has(v) && !cards.includes(byVal.get(v))) cards.push(byVal.get(v));
+      if (cards.length >= 2) windows.push({ suit, start, cards });
+    }
+  }
+  windows.sort((a, b) => b.cards.length - a.cards.length);
+  const chosen = [];
+  for (const w of windows) {
+    if (chosen.length >= max) break;
+    if (chosen.some((o) => o.cards.some((c) => w.cards.includes(c)))) continue;
+    chosen.push(w);
+  }
+  return chosen;
+}
+
+// What a hand looks to be going for in this round's contract, for showing a computer's cards when the round ends:
+// the whole contract if it's there, otherwise the partial sets and runs planHand() values (with one spare of each),
+// as { groups: [{ type, cards }], rest }. Wild cards only sit in a group when the contract is complete.
+export function handPlan(hand, round, isWild) {
+  const byId = new Map(hand.map((c) => [c.id, c]));
+  const full = findContract(hand, round, isWild);
+  let groups;
+  if (full) groups = full.map((g) => ({ type: g.type, cards: g.ids.map((id) => byId.get(id)) }));
+  else {
+    // the contract's own groups first, then a spare of each kind from what's left, so a spare never takes a card
+    // from one the contract needs
+    const cfg = roundCfg(round);
+    const naturals = hand.filter((c) => !isWild(c));
+    groups = [];
+    const free = () => {
+      const used = new Set(groups.flatMap((g) => g.cards));
+      return naturals.filter((c) => !used.has(c));
+    };
+    const addRuns = (n) => n && groups.push(...runWindows(free(), n).map((w) => ({ type: 'run', cards: w.cards })));
+    const addSets = (n) => {
+      if (!n) return;
+      const byRank = new Map();
+      for (const c of free()) byRank.set(c.r, [...(byRank.get(c.r) || []), c]);
+      const sets = [...byRank.values()].filter((g) => g.length >= 2).sort((a, b) => b.length - a.length);
+      groups.push(...sets.slice(0, n).map((cards) => ({ type: 'set', cards })));
+    };
+    addRuns(cfg.runs);
+    addSets(cfg.sets);
+    addRuns(cfg.runs && 1);
+    addSets(cfg.sets && 1);
+  }
+  const used = new Set(groups.flatMap((g) => g.cards));
+  return { groups, rest: hand.filter((c) => !used.has(c)) };
 }
 
 function usefulness(card, hand, round, isWild) {

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { choosePlay, chooseDraw, wantsToBuy, shanghaiReaction } from '../js/bot.js';
+import { choosePlay, chooseDraw, wantsToBuy, shanghaiReaction, handPlan } from '../js/bot.js';
 import { buildSet, buildRun } from '../js/melds.js';
 import { wildTest } from '../js/cards.js';
 import { DEFAULT_OPTIONS, botLevelFor } from '../js/rules.js';
@@ -163,4 +163,38 @@ test('normal computers stump less: one turn at most; easy ones never', () => {
   assert.equal(choosePlay(view('normal', { hand: readyHand(), othersLaid: false }), always, memo).type, 'discard');
   assert.equal(choosePlay(view('normal', { hand: readyHand(), othersLaid: false }), always, memo).type, 'layDown');
   assert.equal(choosePlay(view('easy', { hand: readyHand(), othersLaid: false }), always, {}).type, 'layDown');
+});
+
+// ---------- handPlan: what a computer was going for, shown when the round ends ----------
+
+const names = (cards) => cards.map((c) => `${c.r}${c.s}`).sort();
+
+test('handPlan shows a complete contract as its groups, wild cards included', () => {
+  const joker = { id: nextId++, r: 0, s: 'J' };
+  const hand = [card(7, 'S'), card(7, 'H'), card(9, 'D'), card(9, 'C'), card(9, 'S'), joker, card(13, 'C')];
+  const plan = handPlan(hand, 0, isWild); // 2 sets
+  assert.equal(plan.groups.length, 2);
+  assert.ok(plan.groups.every((g) => g.type === 'set'));
+  assert.ok(plan.groups.some((g) => g.cards.includes(joker)));
+  assert.deepEqual(names(plan.rest), ['13C']);
+});
+
+test('handPlan picks out partial sets and runs, leaving the rest and any wild card apart', () => {
+  const joker = { id: nextId++, r: 0, s: 'J' };
+  const hand = [card(5, 'H'), card(6, 'H'), card(8, 'H'), card(12, 'S'), card(12, 'D'), card(3, 'C'), card(10, 'D'), joker];
+  const plan = handPlan(hand, 1, isWild); // 1 set, 1 run
+  const run = plan.groups.find((g) => g.type === 'run');
+  const set = plan.groups.find((g) => g.type === 'set');
+  assert.deepEqual(names(run.cards), ['5H', '6H', '8H']);
+  assert.deepEqual(names(set.cards), ['12D', '12S']);
+  assert.ok(plan.rest.includes(joker));
+  assert.equal(plan.groups.flatMap((g) => g.cards).length + plan.rest.length, hand.length);
+});
+
+test('handPlan never puts a card in two groups or groups a lone card', () => {
+  const hand = [card(4, 'S'), card(5, 'S'), card(5, 'H'), card(11, 'C'), card(2, 'D')];
+  const plan = handPlan(hand, 4, isWild); // 2 sets, 1 run
+  const all = plan.groups.flatMap((g) => g.cards);
+  assert.equal(new Set(all).size, all.length);
+  assert.ok(plan.groups.every((g) => g.cards.length >= 2));
 });

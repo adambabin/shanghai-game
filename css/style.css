@@ -1779,6 +1779,26 @@ canvas.confetti {
 .result-row .mini-hand .card {
   margin-left: calc(var(--sw) * -0.5);
 }
+/* a computer's leftover cards in the sets and runs it was going for (and yours as you had them staged): each group
+   keeps the half-tucked cards, with a gap before the next; ungrouped, the one group is just the cards */
+.result-row .mini-group {
+  display: contents;
+}
+.result-row .mini-hand.grouped {
+  gap: 4px 12px;
+  padding-left: 0;
+}
+.result-row .mini-hand.grouped .mini-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding-left: calc(var(--sw) * 0.5);
+}
+/* the cards that weren't going anywhere, set off by a faint line */
+.result-row .mini-hand.grouped .mini-group.rest {
+  border-left: 2px solid rgba(255, 255, 255, 0.28);
+  padding-left: calc(var(--sw) * 0.5 + 10px);
+}
 /* How everyone played: the card on the game-over pop-up, and each player's report card */
 /* the end of the game: See the table and Score sheet as two tiles in the results, under the awards card */
 .look-links {

@@ -5,6 +5,7 @@ import { SUITS, SUIT_SYMBOL, RANK_LABEL, cardLabel, isRed, wildTest } from './ca
 import { buildSet, buildRun, addCards, swapCards, wildSlotFor, fitsAnyMeld, couldBeSet, couldBeRun, arrangeRun, runValue, runPlaces, layoutRun, wildSpots } from './melds.js';
 import { browserTracker, plainError } from './telemetry.js';
 import { gameAwards, playerFacts } from './awards.js';
+import { handPlan } from './bot.js';
 import { MAX_TOUR_PLAYERS, tableRange, moveCount, movesFrom } from './tournament.js';
 import { REACT_EMOJI, REACT_MORE, CHAT_MAX, CHAT_EMOJI, CHAT_SAYINGS, CHAT_IDEAS, QUICK_COUNT, SAYING_MAX, cleanChat, cleanSaying, isEmojiOnly, oneEmoji, quickEmoji,
   quickSayings } from './chat.js';
@@ -1068,6 +1069,36 @@ function tieDrawHTML(snap, k) {
   return `<div class="tie-draw"><b class="tie-head">A tie for who ${k === 0 ? 'stays' : 'moves up'}</b><p class="muted">${intro}</p>${rows}<p class="tie-status">${status}</p></div>`;
 }
 
+// The cards someone was left holding when the round ended. Yours are in the order you had them (any staged groups
+// first); a computer's are grouped by what it looks to have been going for (handPlan(); there's nothing to guess
+// wrong about a computer, and that's the same on every phone); other people's are only sorted by number, never
+// grouped, so nobody is shown a plan they didn't have.
+function leftoverHTML(v, i, hand, isWild) {
+  if (!hand.length) return '';
+  const p = v.players[i] || {};
+  const byId = new Map(hand.map((c) => [c.id, c]));
+  const sameCards = (ids) => ids.length === hand.length && ids.every((id) => byId.has(id));
+  let groups = [];
+  let rest;
+  if (i === v.you && ui.handRound === v.round && sameCards(ui.order)) {
+    const staged = p.laid ? [] : ui.staged.map((g) => g.ids.filter((id) => byId.has(id))).filter((ids) => ids.length);
+    const inGroup = new Set(staged.flat());
+    groups = staged.map((ids) => ids.map((id) => byId.get(id)));
+    rest = ui.order.filter((id) => !inGroup.has(id)).map((id) => byId.get(id));
+  } else if (p.bot && !p.laid) {
+    const plan = handPlan(hand, v.round, isWild);
+    groups = plan.groups.map((g) => {
+      if (g.type === 'set') return sortIds(g.cards, 'rank').map((id) => byId.get(id));
+      const run = layoutRun(g.cards, isWild);
+      return ui.sortDesc ? [...run].reverse() : run;
+    });
+    rest = sortIds(plan.rest, 'rank').map((id) => byId.get(id));
+  } else rest = sortIds(hand, 'rank').map((id) => byId.get(id));
+  const cards = (list) => list.map((c) => cardHTML(c, { sm: true, isWild })).join('');
+  const parts = [...groups.map((g) => `<span class="mini-group">${cards(g)}</span>`), ...(rest.length ? [`<span class="mini-group rest">${cards(rest)}</span>`] : [])];
+  return `<div class="mini-hand${groups.length ? ' grouped' : ''}">${parts.join('')}</div>`;
+}
+
 // Each person's round at table k (the one in view), best first: points, total, where they go next and the cards
 // they were left holding
 function tableResultHTML(snap, k) {
@@ -1085,7 +1116,7 @@ function tableResultHTML(snap, k) {
       const mv = tie && !tie.done && tie.all.includes(s) ? { how: 'drawing' } : moves[s];
       const move = mv && mv.how === 'drawing' ? '<span class="move">Drawing cards for it</span>' : mv ? `<span class="move ${mv.how}">${mv.how === 'up' ? 'Up to' : mv.how === 'down' ? 'Down to' : 'Stays at'} table ${mv.to + 1}</span>` : '';
       return `<div class="result-row ${s === snap.seat ? 'mine' : ''}"><div class="top"><span>${s === snap.seat ? 'You' : esc(v.players[i].name)}${rr.winner === i ? ' went out!' : ''}</span><span>+${rr.points[i]} · total ${t.totals[s]}</span></div>${move}
-      ${hand.length ? `<div class="mini-hand">${hand.map((c) => cardHTML(c, { sm: true, isWild })).join('')}</div>` : ''}</div>`;
+      ${leftoverHTML(v, i, hand, isWild)}</div>`;
     })
     .join('');
   return `${rr.winner == null ? '<p class="muted">Nobody went out this round.</p>' : ''}${rows}`;
@@ -1880,7 +1911,7 @@ function resultModal(snap) {
       return `<div class="result-row ${winners.includes(i) ? 'winner' : ''}"><div class="top"><span>${winners.includes(i) ? '🏆 ' : ''}${esc(v.players[i].name)}${
         rr.winner === i ? ' went out!' : ''
       }</span><span>${pts}</span></div>
-      ${hand.length ? `<div class="mini-hand">${hand.map((c) => cardHTML(c, { sm: true, isWild })).join('')}</div>` : ''}</div>`;
+      ${leftoverHTML(v, i, hand, isWild)}</div>`;
     })
     .join('');
   let title = `Round ${v.round + 1} done`;
