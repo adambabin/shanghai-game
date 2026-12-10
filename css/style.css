@@ -2087,7 +2087,7 @@ button.take {
 .buy-bar .buy-actions button {
   padding: 8px 16px;
 }
-/* Buy / No (and Allow buy / Take it, I'm ready / Start now) share the bar's whole width, so they're easy to hit. The words
+/* Buy / No (and Allow buy / Take it, I'm ready) share the bar's whole width, so they're easy to hit. The words
    go in a slim dark strip under them, which is the timer too once buying opens. It's there in every state, so the bar
    keeps its height and the buttons don't move when buying opens. */
 .activity .buy-bar.wide {

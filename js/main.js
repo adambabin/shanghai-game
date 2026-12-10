@@ -1462,14 +1462,13 @@ function secondsLeft() {
 }
 
 // The buying conversation: the current player decides whether to let others buy, then everyone who can buy is asked at once.
-function readyBarHTML(v, isHost) {
+function readyBarHTML(v) {
   const me = v.you;
   const waiting = v.players.filter((p) => !p.ready).map((p) => esc(p.name));
-  const startNow = isHost ? '<button class="ghost" data-act="startNow">Start now</button>' : '';
   if (me != null && !v.players[me].ready)
-    return `<div class="buy-bar ask wide"><span class="buy-actions"><button class="primary" data-act="ready">I'm ready</button>${startNow}</span>
+    return `<div class="buy-bar ask wide"><span class="buy-actions"><button class="primary" data-act="ready">I'm ready</button></span>
       ${buyStripHTML(`Look over your cards. ${inTiebreaker(v) ? 'Tiebreaker' : `Round ${v.round + 1}`}: <b>${contractText(v.round)}</b>`)}</div>`;
-  return `<div class="buy-bar"><span>Waiting for ${waiting.join(', ')} to be ready…</span>${startNow ? `<span class="buy-actions">${startNow}</span>` : ''}</div>`;
+  return `<div class="buy-bar"><span>Waiting for ${waiting.join(', ')} to be ready…</span></div>`;
 }
 
 function buyCostText(v) {
@@ -1527,7 +1526,7 @@ function buyStripHTML(say, timed) {
 
 function buyBarHTML(v) {
   const me = v.you;
-  if (v.phase === 'ready') return readyBarHTML(v, ui.snap.isHost);
+  if (v.phase === 'ready') return readyBarHTML(v);
   if (me == null || v.phase !== 'draw') return '';
   const top = v.discardTop;
   const w = v.buyWindow;
@@ -5440,7 +5439,6 @@ function onClick(e) {
     case 'drawDiscard':
     case 'allowBuy':
     case 'ready':
-    case 'startNow':
     case 'undo':
       ui.modal = null;
       if (act === 'start' || act === 'playAgain') ui.rulesOpen = false; // a new lobby starts with the house rules folded
