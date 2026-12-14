@@ -460,6 +460,57 @@ label.field {
 .house-rules .options {
   padding: 0 12px 12px;
 }
+/* the presets and your saved rules: one sideways-scrolling row of chips at the top of the open house rules */
+.rule-chips {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 12px 4px;
+  scrollbar-width: none;
+}
+.rule-chips::-webkit-scrollbar {
+  display: none;
+}
+.rule-chip {
+  flex: none;
+  padding: 7px 13px;
+  border-radius: 99px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: none;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.rule-chip.on {
+  background-color: var(--gold);
+  border-color: var(--gold);
+  color: #3a2a00;
+  font-weight: 700;
+}
+.rules-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 10px;
+  font-size: 14px;
+  min-height: 46px;
+}
+.rules-note .muted {
+  flex: 1;
+}
+.rules-from {
+  padding: 0 12px 10px;
+  font-size: 14px;
+}
+.rules-save {
+  display: flex;
+  gap: 8px;
+  padding: 0 12px 12px;
+}
+.rules-save button {
+  flex: 1;
+}
 .room-line {
   margin: 2px 0 0;
   color: var(--ink-dim);

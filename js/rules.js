@@ -44,7 +44,9 @@ export const DEFAULT_OPTIONS = {
   falseCallPenalty: 0, // cards picked up for calling Shanghai when there isn't one (0 = no penalty)
   botSpeed: 1, // 0.5 = fast, 1 = normal, 2 = slow
   botLevel: 'normal', // computer skill: 'easy', 'normal' or 'hard'
-  decks: 3, // standard decks shuffled together, each with its 2 jokers; 3 to 6
+  decks: 3, // standard decks shuffled together, each with its 2 jokers; 2 to 6
+  deal: 11, // cards dealt each round: 11, or '10-12' (10 in rounds 1 to 4, then 12)
+  shanghaiCalls: true, // false: nobody calls Shanghai, and any discard can be bought or taken
 };
 
 export const BOT_LEVELS = [
@@ -58,10 +60,10 @@ export function botLevelFor(options = {}) {
   return BOT_LEVELS.some(([k]) => k === options.botLevel) ? options.botLevel : DEFAULT_OPTIONS.botLevel;
 }
 
-export const MIN_DECKS = 3;
+export const MIN_DECKS = 2;
 export const MAX_DECKS = 6;
 
-// How many decks a game uses (3 by default, 162 cards). Older saved games have no setting and get the default.
+// How many decks a game uses (3 by default, 162 cards; 2 to 6). Older saved games have no setting and get the default.
 export function decksFor(options = {}) {
   const n = Number(options.decks) || DEFAULT_OPTIONS.decks;
   return Math.min(MAX_DECKS, Math.max(MIN_DECKS, n));
@@ -73,4 +75,84 @@ export function contractText(round) {
   if (r.sets) parts.push(`${r.sets} Set${r.sets > 1 ? 's' : ''}`);
   if (r.runs) parts.push(`${r.runs} Run${r.runs > 1 ? 's' : ''}`);
   return parts.join(' + ');
+}
+
+export const DEALS = [
+  [11, '11'],
+  ['10-12', '10, then 12'],
+];
+
+// Cards dealt in a round. Older saved games have no setting and get 11 (13 in the retired rounds 10 and 11).
+export function dealFor(options = {}, round = 0) {
+  if (options.deal === '10-12') return round < 4 ? 10 : 12;
+  return roundCfg(round).deal;
+}
+
+// Can anyone call Shanghai in this game? Older saved games have no setting: yes.
+export function callsOn(options = {}) {
+  return options.shanghaiCalls !== false;
+}
+
+// ---------- rule sets: the presets, and what a set of saved rules holds ----------
+
+// The rules a preset or a saved set carries. Computer speed and skill aren't among them: they stay with each game.
+export const RULE_VALUES = {
+  decks: [2, 3, 4, 5, 6],
+  deal: DEALS.map(([v]) => v),
+  buyLimit: [0, 1, 2, 3, 4],
+  buyPenalty: [0, 1, 2, 3],
+  twoClubsWild: [false, true],
+  shanghaiCalls: [true, false],
+  shanghaiPenalty: [2, 3, 4],
+  falseCallPenalty: [0, 1, 2, 3],
+};
+export const RULE_KEYS = Object.keys(RULE_VALUES);
+
+const BASE_RULES = Object.fromEntries(RULE_KEYS.map((k) => [k, DEFAULT_OPTIONS[k]]));
+
+// `decks` can be a function of how many sit at a table: Liverpool uses 2 decks, 3 from 5 players.
+export const PRESETS = [
+  { id: 'default', name: 'Default', about: 'The rules this game was made for: 3 decks, a buy costs 2 cards, and anyone can call Shanghai.', rules: BASE_RULES },
+  {
+    id: 'liverpool',
+    name: 'Liverpool',
+    about: 'The most common way to play: fewer decks, a buy costs 1 card, and nobody calls Shanghai.',
+    rules: { ...BASE_RULES, decks: (n) => (n >= 5 ? 3 : 2), deal: '10-12', buyLimit: 3, buyPenalty: 1, shanghaiCalls: false },
+  },
+  { id: 'classic', name: 'Classic Shanghai', about: 'Shanghai as most rule books have it: 3 buys a round, and a buy costs 1 card.', rules: { ...BASE_RULES, buyLimit: 3, buyPenalty: 1 } },
+];
+
+// Any rules made safe to use: unknown values (a set saved by a newer version, or a bad message) fall back to the default.
+export function cleanRules(rules = {}) {
+  return Object.fromEntries(RULE_KEYS.map((k) => [k, RULE_VALUES[k].includes(rules[k]) ? rules[k] : DEFAULT_OPTIONS[k]]));
+}
+
+// A rule set's rules for a table of `players` (a preset's decks can depend on it)
+export function rulesOf(set, players) {
+  const rules = { ...set.rules };
+  if (typeof rules.decks === 'function') rules.decks = rules.decks(players);
+  return cleanRules(rules);
+}
+
+// The rules among a game's options
+export function rulesIn(options = {}) {
+  return cleanRules({ ...options, decks: decksFor(options) });
+}
+
+// Which rules differ between two sets of rules
+export function rulesChanged(a, b) {
+  return RULE_KEYS.filter((k) => a[k] !== b[k]);
+}
+
+// The preset nearest to these rules (fewest rules changed; the first on a tie)
+export function nearestPreset(rules, players) {
+  let best = PRESETS[0];
+  for (const p of PRESETS) if (rulesChanged(rulesOf(p, players), rules).length < rulesChanged(rulesOf(best, players), rules).length) best = p;
+  return best;
+}
+
+export const RULES_NAME_MAX = 20;
+// A name someone typed for their saved rules: one line, 20 characters
+export function cleanRulesName(name) {
+  return String(name ?? '').replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202f\u2060\ufeff]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, RULES_NAME_MAX);
 }

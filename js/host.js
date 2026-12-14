@@ -15,7 +15,7 @@ import {
   newStats,
 } from './engine.js';
 import { chooseDraw, choosePlay, wantsToBuy, seesShanghai, shanghaiReaction } from './bot.js';
-import { DEFAULT_OPTIONS, MAX_PLAYERS, isLastRound } from './rules.js';
+import { DEFAULT_OPTIONS, MAX_PLAYERS, isLastRound, callsOn, PRESETS, RULE_VALUES, cleanRules, cleanRulesName, rulesOf, rulesIn, rulesChanged, nearestPreset } from './rules.js';
 import { openRoom, randomCode } from './net.js';
 import { cleanChat, cleanReact, ChatLimit, CHAT_KEEP, CHAT_MAX } from './chat.js';
 import {
@@ -77,6 +77,8 @@ export class HostSession {
       this.lobby = restore.lobby;
       this.lobby.options = { ...DEFAULT_OPTIONS, ...this.lobby.options };
       this.lobby.mode = this.lobby.mode || 'one';
+      // saved before there were presets: whichever one its rules are nearest to
+      if (!this.lobby.ruleSet) this.lobby.ruleSet = { id: nearestPreset(rulesIn(this.lobby.options), this.lobby.seats.length).id };
       this.game = restore.game ? restoreGame(restore.game) : null;
       this.tour = restore.tour || null;
       if (this.tour) {
@@ -97,6 +99,8 @@ export class HostSession {
         code: solo ? null : randomCode(),
         started: false,
         options: { ...DEFAULT_OPTIONS },
+        ruleSet: { id: 'default' }, // the preset or saved rules the options started from, see "rule sets" below
+        autoDecks: false, // a preset whose decks follow the head count, until the host picks the decks
         mode: 'one', // or 'tables': Tables (BETA), see tournament.js
         tableCount: null,
         seats: [{ name, clientId, isHost: true, connected: true }],
@@ -148,6 +152,7 @@ export class HostSession {
         code: this.lobby.code,
         started: this.lobby.started,
         options: this.lobby.options,
+        rules: this.rulesInfo(),
         mode: this.lobby.mode,
         tableCount: this.lobby.mode === 'tables' ? this.lobbyTableCount() : null,
         seats: this.lobby.seats.map((s) => ({
@@ -175,6 +180,7 @@ export class HostSession {
 
   changed() {
     if (!this.lobby.started) this.fitLobbyTables();
+    if (!this.lobby.started) this.fitDecks();
     this.save();
     this.emit();
     this.scheduleBots();
@@ -402,7 +408,7 @@ export class HostSession {
 
   act(seat, a) {
     if (!a || typeof a !== 'object') return { ok: false, error: 'Bad request.' };
-    const hostOnly = ['addBot', 'removeSeat', 'setOption', 'start', 'nextRound', 'endRound', 'playAgain', 'toggleBot', 'startNow', 'setMode', 'setTables', 'shuffleTables', 'moveSeat'];
+    const hostOnly = ['addBot', 'removeSeat', 'setOption', 'setRules', 'clearRules', 'start', 'nextRound', 'endRound', 'playAgain', 'toggleBot', 'startNow', 'setMode', 'setTables', 'shuffleTables', 'moveSeat'];
     if (hostOnly.includes(a.type) && seat !== 0) return { ok: false, error: 'Only the host can do that.' };
     let res;
     switch (a.type) {
@@ -421,8 +427,15 @@ export class HostSession {
         break;
       case 'setOption':
         if (this.lobby.started || !(a.key in DEFAULT_OPTIONS)) return { ok: false, error: "Can't change that now." };
+        if (a.key in RULE_VALUES && !RULE_VALUES[a.key].includes(a.value)) return { ok: false, error: "Can't set that." };
         this.lobby.options[a.key] = a.value;
+        if (a.key in RULE_VALUES) this.ruleChanged(a.key);
         res = { ok: true };
+        break;
+      case 'setRules':
+      case 'clearRules':
+        if (this.lobby.started) return { ok: false, error: "Can't change that now." };
+        res = a.type === 'setRules' ? this.setRules(a) : this.clearRules();
         break;
       case 'setMode':
       case 'setTables':
@@ -515,6 +528,72 @@ export class HostSession {
     at.g.players[at.local].bot = bot;
     this.touch(at.g);
     if (bot && at.g.phase === 'ready') applyAction(at.g, at.local, { type: 'ready' });
+  }
+
+  // ---------- rule sets: presets and the host's saved rules ----------
+  // lobby.ruleSet is what the rules started from: a preset ({ id }) or rules the host saved on their device
+  // ({ id: 'saved', key, name, rules }). The options can then be changed one by one; the lobby shows how many differ.
+
+  // How many sit at a table, for presets whose decks depend on it
+  tablePlayers() {
+    const n = this.lobby.seats.length;
+    return this.lobby.mode === 'tables' ? Math.ceil(n / this.lobbyTableCount()) : n;
+  }
+
+  baseRules() {
+    const set = this.lobby.ruleSet || { id: 'default' };
+    if (set.id === 'saved') return cleanRules(set.rules);
+    return rulesOf(PRESETS.find((p) => p.id === set.id) || PRESETS[0], this.tablePlayers());
+  }
+
+  rulesInfo() {
+    const set = this.lobby.ruleSet || { id: 'default' };
+    const preset = PRESETS.find((p) => p.id === set.id) || PRESETS[0];
+    const saved = set.id === 'saved';
+    return {
+      id: saved ? 'saved' : preset.id,
+      key: saved ? set.key : null,
+      name: saved ? set.name : preset.name,
+      changed: rulesChanged(this.baseRules(), rulesIn(this.lobby.options)).length,
+    };
+  }
+
+  setRules(a) {
+    const preset = PRESETS.find((p) => p.id === a.id);
+    if (preset) {
+      this.lobby.ruleSet = { id: preset.id };
+      this.lobby.autoDecks = typeof preset.rules.decks === 'function';
+    } else {
+      const name = cleanRulesName(a.name);
+      if (!name || !a.rules || typeof a.rules !== 'object') return { ok: false, error: "Can't use those rules." };
+      this.lobby.ruleSet = { id: 'saved', key: String(a.key ?? '').slice(0, 40), name, rules: cleanRules(a.rules) };
+      this.lobby.autoDecks = false;
+    }
+    Object.assign(this.lobby.options, this.baseRules());
+    return { ok: true };
+  }
+
+  // The host removed the saved rules this lobby started from: the rules stay, counted from the nearest preset
+  clearRules() {
+    this.lobby.ruleSet = { id: nearestPreset(rulesIn(this.lobby.options), this.tablePlayers()).id };
+    this.lobby.autoDecks = false;
+    return { ok: true };
+  }
+
+  // The host changed one rule by hand. If the rules now are exactly a preset's, that's what they are.
+  ruleChanged(key) {
+    if (key === 'decks') this.lobby.autoDecks = false;
+    const now = rulesIn(this.lobby.options);
+    if (!rulesChanged(this.baseRules(), now).length) return;
+    const same = PRESETS.find((p) => !rulesChanged(rulesOf(p, this.tablePlayers()), now).length);
+    if (!same) return;
+    this.lobby.ruleSet = { id: same.id };
+    this.lobby.autoDecks = typeof same.rules.decks === 'function';
+  }
+
+  // A preset's decks follow the head count as people come and go
+  fitDecks() {
+    if (this.lobby.autoDecks && this.lobby.ruleSet?.id !== 'saved') this.lobby.options.decks = this.baseRules().decks;
   }
 
   // ---------- Tables (BETA): the lobby ----------
@@ -1068,7 +1147,7 @@ export class HostSession {
       // give people time to spot and call Shanghai before the bot draws (the window closes on the draw); with no piles on
       // the table nothing can be a Shanghai, so there's nothing to wait for. Once nobody bought it, draw a little sooner
       // (after a buy, the usual pause lets the bought card fly to the buyer first)
-      const callable = g.lastDiscard && g.lastDiscard.open && !g.buyOffered && g.melds.length > 0;
+      const callable = callsOn(g.options) && g.lastDiscard && g.lastDiscard.open && !g.buyOffered && g.melds.length > 0;
       const wait = callable ? 6000 : g.buyOffered ? 800 : 1500;
       d.turnTimer = this.later(wait, () => {
         const a = chooseDraw(viewFor(g, seat), this.botMemo(g, seat));

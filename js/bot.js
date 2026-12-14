@@ -2,7 +2,7 @@
 
 import { wildTest, cardPoints } from './cards.js';
 import { addCards, fitsAnyMeld, placements, buildSet, buildRun, runValue, wildSlotFor } from './melds.js';
-import { roundCfg, SET_MIN, RUN_MIN, botLevelFor } from './rules.js';
+import { roundCfg, SET_MIN, RUN_MIN, botLevelFor, dealFor, callsOn } from './rules.js';
 
 // How each computer skill plays.
 // declare: chance it says Shanghai itself when its discard could go on a pile (otherwise anyone can catch it).
@@ -253,12 +253,13 @@ function buyIsWorthIt(view, lvl) {
   // later rounds need more cards than you're dealt, so be keener
   const cfg = roundCfg(view.round);
   const need = cfg.sets * SET_MIN + cfg.runs * RUN_MIN;
-  const short = need >= cfg.deal;
+  const deal = dealFor(view.options, view.round);
+  const short = need >= deal;
   let bar = short ? 7 : 12;
   if (lvl.smartBuys) {
     const o = view.options;
     bar += (o.buyPenalty - 2) * 1.5; // more extra cards, pickier
-    if (hand.length >= cfg.deal + 4) bar += 3; // already holding plenty
+    if (hand.length >= deal + 4) bar += 3; // already holding plenty
     if (!short && o.buyLimit - view.players[view.you].buysUsed === 1) bar += 2; // save the last buy for something better
     // one card from laying down after this one: worth paying for
     if (findContract([...hand, top, { id: -1, r: 0, s: 'J' }], view.round, isWild)) bar -= 3;
@@ -277,7 +278,7 @@ export function seesShanghai(view) {
   const ld = view.lastDiscard;
   const top = view.discardTop;
   if (!ld || !top || ld.declared || ld.called || ld.by === view.you || ld.cardId !== top.id) return false;
-  if (view.phase !== 'draw' || view.players[view.you].blocked) return false;
+  if (view.phase !== 'draw' || view.players[view.you].blocked || !callsOn(view.options)) return false;
   // only while the window is still open: the next player hasn't drawn yet
   return fitsAnyMeld(top, view.melds, wildTest(view.options));
 }

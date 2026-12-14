@@ -1,15 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createGame, applyAction, viewFor, nextRound, totals, endRoundNoWinner, buyAsking, beginPlay } from '../js/engine.js';
+import { PRESETS, rulesOf } from '../js/rules.js';
 import { chooseDraw, choosePlay, wantsToBuy, seesShanghai } from '../js/bot.js';
 
 function seeded(seed) {
   return () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
 }
 
-function playGame(players, seed, botLevel = 'normal') {
+function playGame(players, seed, botLevel = 'normal', rules = {}) {
   const rng = seeded(seed);
-  const g = createGame(Array.from({ length: players }, (_, i) => ({ name: 'Bot' + i, bot: true })), { botLevel }, rng);
+  const g = createGame(Array.from({ length: players }, (_, i) => ({ name: 'Bot' + i, bot: true })), { botLevel, ...rules }, rng);
   const stats = { stalled: 0, buys: 0, shanghais: 0, rounds: 0, steps: 0, discards: 0, catchable: 0 };
   while (g.phase !== 'gameOver') {
     let steps = 0;
@@ -55,7 +56,8 @@ function playGame(players, seed, botLevel = 'normal') {
     }
     stats.rounds++;
     for (const h of g.hands) assert.ok(h.every((c) => c && typeof c.id === 'number'));
-    if (g.phase === 'roundOver') nextRound(g);
+    // a tie for the win is played off: the host deals the tiebreaker
+    if (g.phase === 'roundOver' || g.phase === 'tieVote') nextRound(g);
   }
   return { g, stats };
 }
@@ -92,4 +94,20 @@ test('easier computers leave more discards to Shanghai', () => {
   const { easy, normal, hard } = catchRate;
   assert.equal(hard, 0, 'hard computers always say Shanghai on their own playable discards');
   assert.ok(easy > normal && normal > hard, `catchable discards: easy ${easy}, normal ${normal}, hard ${hard}`);
+});
+
+test('Liverpool rules (fewer decks, 10 cards then 12, no Shanghai calls) play to the end too', () => {
+  const liverpool = PRESETS.find((p) => p.id === 'liverpool');
+  let wentOut = 0;
+  for (let seed = 1; seed <= GAMES; seed++) {
+    const players = 3 + (seed % 6);
+    const { g, stats } = playGame(players, seed, 'normal', rulesOf(liverpool, players));
+    assert.ok(stats.rounds >= 7); // more with a tiebreaker
+    assert.equal(g.scores[0].length, 7);
+    assert.equal(stats.shanghais, 0);
+    assert.equal(stats.catchable, 0);
+    wentOut += g.scores[0].map((_, r) => g.scores.some((s) => s[r] === 0)).filter(Boolean).length;
+  }
+  const rounds = GAMES * 7;
+  assert.ok(wentOut / rounds > 0.9, `only ${wentOut}/${rounds} rounds had a winner`);
 });

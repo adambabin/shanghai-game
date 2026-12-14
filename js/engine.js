@@ -3,7 +3,7 @@
 
 import { makeDecks, shuffle, wildTest, cardPoints, cardLabel } from './cards.js';
 import { buildSet, buildRun, addCards, fitsAnyMeld, placements, wildSlotFor, swapCards } from './melds.js';
-import { ROUNDS, roundCfg, isLastRound, DEFAULT_OPTIONS, decksFor, contractText } from './rules.js';
+import { ROUNDS, roundCfg, isLastRound, DEFAULT_OPTIONS, decksFor, dealFor, callsOn, contractText } from './rules.js';
 
 // How long players get to decide whether to buy once the current player allows it.
 export const BUY_WINDOW_MS = 10000; // one countdown shared by everyone being asked
@@ -73,7 +73,7 @@ export function startRound(state, { tiebreaker = false } = {}) {
   if (state.round > 0 || tiebreaker) state.dealer = nextSeat(state, state.dealer);
   const cfg = roundCfg(state.round);
   state.deck = shuffle(makeDecks(decksFor(state.options)), rngOf(state));
-  state.hands = state.players.map((_, i) => (sittingOut(state, i) ? [] : state.deck.splice(0, cfg.deal)));
+  state.hands = state.players.map((_, i) => (sittingOut(state, i) ? [] : state.deck.splice(0, dealFor(state.options, state.round))));
   state.discard = [state.deck.pop()];
   state.topDead = false;
   state.melds = [];
@@ -544,14 +544,16 @@ export function applyAction(state, seat, action) {
         return err("You can't go out on a discard. Play your last card onto a pile, or Undo your plays this turn.");
       removeFromHand(state, seat, [card.id]);
       state.discard.push(card);
-      const playable = fitsAnyMeld(card, state.melds, isWild);
+      // with Shanghai calls off no discard is a Shanghai: it can't be called or declared, and it stays live
+      const calls = callsOn(state.options);
+      const playable = calls && fitsAnyMeld(card, state.melds, isWild);
       // declaring only kills the card if it really was a Shanghai
       const declared = !!action.declare && playable;
       state.topDead = declared;
       state.lastDiscard = { by: seat, card, declared, eligible: !declared && playable, open: !declared, called: false };
       if (declared) bump(state, seat, 'ownShanghais');
       if (declared) log(state, `${name} said "Shanghai!" and discarded the ${cardLabel(card)}. It's dead until covered.`, 'dead', { seat });
-      else if (action.declare)
+      else if (action.declare && calls)
         log(state, `${name} discarded the ${cardLabel(card)}.`, 'notshanghai', {
           seat,
           note: `That wasn't a Shanghai: the ${cardLabel(card)} doesn't fit on any pile, so it stays live.`,
@@ -603,6 +605,7 @@ export function applyAction(state, seat, action) {
 
     case 'shanghai': {
       if (!inRound) return err('There is no round in progress.');
+      if (!callsOn(state.options)) return err('Shanghai calls are off in this game.');
       if (topIsShanghai(state) && state.lastDiscard.by !== seat) {
         const ld = state.lastDiscard;
         ld.called = true;

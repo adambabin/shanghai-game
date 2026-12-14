@@ -9,7 +9,8 @@ import { handPlan } from './bot.js';
 import { MAX_TOUR_PLAYERS, tableRange, moveCount, movesFrom } from './tournament.js';
 import { REACT_EMOJI, REACT_MORE, CHAT_MAX, CHAT_EMOJI, CHAT_SAYINGS, CHAT_IDEAS, QUICK_COUNT, SAYING_MAX, cleanChat, cleanSaying, isEmojiOnly, oneEmoji, quickEmoji,
   quickSayings } from './chat.js';
-import { ROUNDS, roundCfg, contractText, DEFAULT_OPTIONS, MAX_PLAYERS, SET_MIN, RUN_MIN, MIN_DECKS, MAX_DECKS, decksFor, BOT_LEVELS, botLevelFor } from './rules.js';
+import { ROUNDS, roundCfg, contractText, DEFAULT_OPTIONS, MAX_PLAYERS, SET_MIN, RUN_MIN, MIN_DECKS, MAX_DECKS, decksFor, BOT_LEVELS, botLevelFor,
+  DEALS, callsOn, PRESETS, rulesOf, rulesIn, rulesChanged, cleanRules, cleanRulesName, RULES_NAME_MAX } from './rules.js';
 
 const $app = document.getElementById('app');
 const $toasts = document.getElementById('toasts');
@@ -94,6 +95,7 @@ const ui = {
   quickEmoji: quickEmoji(store.get('quickEmoji')), // your quick reactions in the chat (Settings › Quick reactions)
   quickSayings: quickSayings(store.get('quickSayings')),
   chatNote: null, // a line in the chat only you see, when a message of yours didn't go: { text, after: message id }
+  rulesEdit: null, // the lobby's saved rules, in their own sheet (#rules-sheet): { kind: 'save' }, { kind: 'rename', key } or { kind: 'remove', key }
   quickEdit: null, // changing one in its own sheet (#quick-sheet): { kind: 'emoji', i }, { kind: 'saying', i } or { kind: 'saying' } to add
   sayingDrag: null, // moving a saying in Settings by its dots (startSayingDrag)
   revealQuick: false, // Settings opened from the chat's Edit: scroll to the quick reactions
@@ -608,6 +610,8 @@ function render() {
   const stagedLeft = oldStaged ? oldStaged.scrollLeft : null;
   const oldTable = $app.querySelector('.table');
   const tableTop = oldTable ? oldTable.scrollTop : null;
+  const oldChips = $app.querySelector('.rule-chips');
+  const chipsLeft = oldChips ? oldChips.scrollLeft : null;
   const oldLobby = $app.querySelector('.lobby-body');
   const lobbyTop = oldLobby ? oldLobby.scrollTop : null;
   const oldModalBody = $app.querySelector('.modal-body');
@@ -629,6 +633,7 @@ function render() {
   syncCropSheet();
   syncChatSheet();
   syncQuickSheet();
+  syncRulesSheet();
   saveHand();
   syncPause();
   layoutHand();
@@ -670,6 +675,11 @@ function render() {
   if (table && tableTop != null) table.scrollTop = tableTop;
   const lobbyBody = $app.querySelector('.lobby-body');
   if (lobbyBody && lobbyTop != null) lobbyBody.scrollTop = lobbyTop;
+  const chips = $app.querySelector('.rule-chips');
+  if (chips) {
+    if (chipsLeft != null) chips.scrollLeft = chipsLeft;
+    markEdgeFade(chips);
+  }
   markLobbyEdges();
   placePeekBar();
   placeChatPops();
@@ -851,13 +861,194 @@ function botOptionsHTML(o, isHost) {
 
 const nCards = (n) => `${n} card${n === 1 ? '' : 's'}`;
 // The house rules folded up in the lobby: one line with what's set, so nobody has to open them to check.
-function rulesSummary(o) {
-  const parts = [`${decksFor(o)} decks`, o.buyLimit ? `${o.buyLimit} buy${o.buyLimit === 1 ? '' : 's'} a round` : 'No buying'];
+function rulesSummary(o, info) {
+  const parts = [`${decksFor(o)} decks`];
+  if (info) parts.unshift(info.changed ? `${info.name}, changed` : `${info.id === 'saved' ? '★ ' : ''}${info.name}`);
+  if (o.deal === '10-12') parts.push('10 cards, then 12');
+  parts.push(o.buyLimit ? `${o.buyLimit} buy${o.buyLimit === 1 ? '' : 's'} a round` : 'No buying');
   if (o.buyLimit) parts.push(o.buyPenalty ? `${o.buyPenalty} extra card${o.buyPenalty === 1 ? '' : 's'} a buy` : 'no extra cards a buy');
-  parts.push(`Shanghai costs ${nCards(o.shanghaiPenalty)}`);
+  parts.push(callsOn(o) ? `Shanghai costs ${nCards(o.shanghaiPenalty)}` : 'no Shanghai calls');
   if (o.twoClubsWild) parts.push('2♣ wild');
-  if (o.falseCallPenalty) parts.push(`wrong call costs ${nCards(o.falseCallPenalty)}`);
+  if (callsOn(o) && o.falseCallPenalty) parts.push(`wrong call costs ${nCards(o.falseCallPenalty)}`);
   return parts.join(' · ');
+}
+
+// ---------- rule sets: presets and your saved rules ----------
+// The lobby's House rules open with a row of chips: the presets (PRESETS in rules.js) and the rules this host saved
+// on their device (`savedRules` in store, newest first). Picking one sets every rule; changing a rule after that
+// makes it "Your own", which can be saved under a name. The host keeps which set the rules started from
+// (lobby.rules: id, key, name, and how many rules were changed since).
+const SAVED_RULES_MAX = 12;
+
+function savedRules() {
+  const list = store.get('savedRules', []);
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((r) => r && typeof r.key === 'string' && cleanRulesName(r.name) && r.rules)
+    .map((r) => ({ key: r.key, name: cleanRulesName(r.name), rules: cleanRules(r.rules) }))
+    .slice(0, SAVED_RULES_MAX);
+}
+
+// What the lobby's rules started from, as rules: the preset for this many players, or the saved set
+function lobbyBaseRules(lobby) {
+  const info = lobby.rules || { id: 'default' };
+  if (info.id === 'saved') return savedRules().find((r) => r.key === info.key)?.rules || rulesIn(lobby.options);
+  const players = lobby.mode === 'tables' && lobby.tableCount ? Math.ceil(lobby.seats.length / lobby.tableCount) : lobby.seats.length;
+  return rulesOf(PRESETS.find((p) => p.id === info.id) || PRESETS[0], players);
+}
+
+function ruleSetsHTML(lobby, isHost) {
+  const info = lobby.rules || { id: 'default', name: 'Default', changed: 0 };
+  const own = info.changed > 0;
+  const mine = savedRules();
+  const savedHere = info.id === 'saved' ? mine.find((r) => r.key === info.key) : null;
+  const based = `${esc(info.name)}, with ${info.changed} change${info.changed === 1 ? '' : 's'}.`;
+  if (!isHost) return `<div class="rules-from muted">${own ? based : `${info.id === 'saved' ? '★ ' : ''}${esc(info.name)}`}</div>`;
+  const chip = (on, attrs, label) => `<button class="rule-chip${on ? ' on' : ''}" ${attrs} aria-pressed="${!!on}">${label}</button>`;
+  const chips = [
+    own ? chip(true, 'data-act="noop"', 'Your own') : '',
+    // rules from a set that's no longer saved here still show what they're called
+    info.id === 'saved' && !savedHere && !own ? chip(true, 'data-act="noop"', `★ ${esc(info.name)}`) : '',
+    ...mine.map((r) => chip(!own && savedHere === r, `data-act="pickRules" data-key="${esc(r.key)}"`, `★ ${esc(r.name)}`)),
+    ...PRESETS.map((p) => chip(!own && info.id === p.id, `data-act="pickRules" data-id="${p.id}"`, esc(p.name))),
+  ].join('');
+  const preset = PRESETS.find((p) => p.id === info.id);
+  const note = own
+    ? `<span class="muted">${based}</span>`
+    : savedHere
+      ? `<span class="muted">Your saved rules.</span><button class="ghost small" data-act="rulesRename" data-key="${esc(savedHere.key)}">Rename</button><button class="ghost small" data-act="rulesRemove" data-key="${esc(savedHere.key)}">Remove</button>`
+      : `<span class="muted">${esc(preset ? preset.about : 'Saved rules.')}</span>`;
+  return `<div class="rule-chips hscroll">${chips}</div><div class="rules-note">${note}</div>`;
+}
+
+// Under the rows: save rules you've changed (or, for a saved set you changed, update it or save a new one)
+function ruleSaveHTML(lobby) {
+  const info = lobby.rules || { changed: 0 };
+  const savedHere = info.id === 'saved' ? savedRules().find((r) => r.key === info.key) : null;
+  if (!info.changed && !(info.id === 'saved' && !savedHere)) return '';
+  if (savedHere)
+    return `<div class="rules-save two"><button class="ghost" data-act="rulesUpdate" data-key="${esc(savedHere.key)}">Update ${esc(savedHere.name)}</button><button class="ghost" data-act="rulesSave">★ Save as new</button></div>`;
+  return '<div class="rules-save"><button class="ghost" data-act="rulesSave">★ Save these rules</button></div>';
+}
+
+function useSavedRules(r) {
+  return send({ type: 'setRules', key: r.key, name: r.name, rules: r.rules });
+}
+
+// Save the lobby's rules under a name. Says why when it can't; a name already in use asks once, then replaces it.
+function saveRulesAs(text) {
+  const name = cleanRulesName(text);
+  const list = savedRules();
+  if (!name) return 'Give them a name first.';
+  const same = list.find((r) => r.name.toLowerCase() === name.toLowerCase());
+  const edit = ui.rulesEdit || {};
+  if (edit.kind === 'rename') {
+    if (same && same.key !== edit.key) return `You already have ${same.name}.`;
+    const r = list.find((x) => x.key === edit.key);
+    if (!r) return 'Those rules are gone.';
+    r.name = name;
+    store.set('savedRules', list);
+    if (ui.snap?.lobby?.rules?.key === r.key) useSavedRules(r);
+  } else {
+    if (same && edit.replace !== same.key) {
+      edit.replace = same.key;
+      return `You already have ${same.name}. Tap Save again to replace it.`;
+    }
+    if (!same && list.length >= SAVED_RULES_MAX) return `You can keep ${SAVED_RULES_MAX}. Remove one to save another.`;
+    const r = { key: same ? same.key : Math.random().toString(36).slice(2, 10), name, rules: rulesIn(ui.snap.lobby.options) };
+    store.set('savedRules', [r, ...list.filter((x) => x.key !== r.key)]);
+    useSavedRules(r);
+  }
+  ui.rulesEdit = null;
+  render();
+  return '';
+}
+
+function removeSavedRules(key) {
+  const list = savedRules();
+  store.set('savedRules', list.filter((x) => x.key !== key));
+  if (ui.snap?.lobby?.rules?.key === key) send({ type: 'clearRules' });
+  ui.rulesEdit = null;
+  render();
+}
+
+// The name box and the Remove question live in their own sheet outside #app (like the quick reactions'), so a
+// lobby update can't take the text box away mid-word
+function syncRulesSheet() {
+  let sheet = document.getElementById('rules-sheet');
+  const lobby = ui.snap && ui.snap.lobby;
+  const q = lobby && !lobby.started && ui.snap.isHost ? ui.rulesEdit : null;
+  if (!q) {
+    ui.rulesEdit = null;
+    if (sheet) sheet.remove();
+    return;
+  }
+  if (sheet && sheet.edit === q) return;
+  if (sheet) sheet.remove();
+  sheet = document.createElement('div');
+  sheet.id = 'rules-sheet';
+  sheet.edit = q;
+  const now = q.key ? savedRules().find((r) => r.key === q.key) : null;
+  const box = (value) => `<div class="quick-own"><input class="quick-input" data-field="rulesName" maxlength="${RULES_NAME_MAX}" autocomplete="off" enterkeyhint="done"
+    value="${esc(value)}" placeholder="Grandma's rules" aria-label="Name"><span class="quick-count muted">${Array.from(value).length}/${RULES_NAME_MAX}</span></div>`;
+  let title, body, actions;
+  if (q.kind === 'remove') {
+    title = `Remove ${esc(now ? now.name : 'these rules')}?`;
+    body = "<p>It comes off your saved rules. Games you've already started keep their rules.</p>";
+    actions = `<button class="ghost" data-act="rulesCancel">Keep</button><button class="danger" data-act="rulesRemoveYes" data-key="${esc(q.key)}">Remove</button>`;
+  } else if (q.kind === 'rename') {
+    title = 'Rename your rules';
+    body = box(now ? now.name : '');
+    actions = '<button class="ghost" data-act="rulesCancel">Cancel</button><button class="primary" data-act="rulesSaveYes">Save</button>';
+  } else {
+    title = 'Save these rules';
+    body = `<p>Give them a name. They'll be here in every game you start on this device.</p>${box('')}`;
+    actions = '<button class="ghost" data-act="rulesCancel">Cancel</button><button class="primary" data-act="rulesSaveYes">Save</button>';
+  }
+  sheet.innerHTML = `<div class="overlay" data-act="rulesCancel"><div class="modal framed quick-modal" data-stop>
+    <h2>${title}</h2><div class="modal-body">${body}<p class="quick-msg" role="status"></p></div>
+    <div class="actions">${actions}</div></div></div>`;
+  const msg = (text) => (sheet.querySelector('.quick-msg').textContent = text);
+  sheet.say = msg;
+  sheet.addEventListener('click', onClick);
+  sheet.addEventListener('input', (e) => {
+    if (e.target.dataset.field !== 'rulesName') return;
+    sheet.querySelector('.quick-count').textContent = `${Array.from(e.target.value).length}/${RULES_NAME_MAX}`;
+    msg('');
+  });
+  sheet.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.dataset.field === 'rulesName') {
+      e.preventDefault();
+      msg(saveRulesAs(e.target.value));
+    }
+  });
+  document.body.appendChild(sheet);
+  const input = sheet.querySelector('input');
+  if (input) {
+    // straight away, inside the tap, so phones bring up the keyboard
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
+}
+
+// A new lobby starts on the rules this host played last (`lastRules` in store, kept when a game starts): the same
+// preset or saved set, with the same rules changed
+function rememberRules(lobby) {
+  const info = lobby.rules;
+  if (!info) return;
+  const now = rulesIn(lobby.options);
+  const changed = rulesChanged(lobbyBaseRules(lobby), now);
+  store.set('lastRules', { id: info.id, key: info.key, changed: Object.fromEntries(changed.map((k) => [k, now[k]])) });
+}
+
+function applyLastRules() {
+  const last = store.get('lastRules');
+  if (!last || typeof last !== 'object') return;
+  const mine = last.id === 'saved' ? savedRules().find((r) => r.key === last.key) : null;
+  if (mine) useSavedRules(mine);
+  else if (PRESETS.some((p) => p.id === last.id)) send({ type: 'setRules', id: last.id });
+  else return;
+  for (const [key, value] of Object.entries(last.changed || {})) send({ type: 'setOption', key, value });
 }
 
 function lobbyHTML(snap) {
@@ -891,15 +1082,17 @@ function lobbyHTML(snap) {
     ${lobby.seats.some((s) => s.bot) ? `<div class="options">${botOptionsHTML(o, isHost)}</div>` : ''}
     <div class="house-rules${ui.rulesOpen ? ' open' : ''}">
     <button class="rules-head" data-act="toggleRules" aria-expanded="${!!ui.rulesOpen}"><span class="rules-title">House rules</span><span class="rules-arrow" aria-hidden="true"><svg viewBox="0 0 12 12" width="20" height="20"><path d="M3 1.5 L10 6 L3 10.5 Z" fill="currentColor"/></svg></span>
-      ${ui.rulesOpen ? '' : `<span class="rules-sum">${esc(rulesSummary(o))}</span>`}</button>
-    ${ui.rulesOpen ? `<div class="options">
+      ${ui.rulesOpen ? '' : `<span class="rules-sum">${esc(rulesSummary(o, lobby.rules))}</span>`}</button>
+    ${ui.rulesOpen ? `${ruleSetsHTML(lobby, isHost)}<div class="options">
       ${optionRow('Decks', 'decks', Array.from({ length: MAX_DECKS - MIN_DECKS + 1 }, (_, i) => [MIN_DECKS + i, `${MIN_DECKS + i} (${(MIN_DECKS + i) * 2} jokers)`]), o, isHost)}
+      ${optionRow('Cards dealt', 'deal', DEALS, o, isHost)}
       ${optionRow('Buys per round', 'buyLimit', [[0, 'None'], [1, '1'], [2, '2'], [3, '3'], [4, '4']], o, isHost)}
       ${optionRow('Extra cards per buy', 'buyPenalty', [[0, 'None'], [1, '1'], [2, '2'], [3, '3']], o, isHost)}
       ${optionRow('2♣ wild', 'twoClubsWild', [[false, 'No (jokers only)'], [true, 'Yes']], o, isHost)}
-      ${optionRow('Shanghai penalty', 'shanghaiPenalty', [[2, '2 cards'], [3, '3 cards'], [4, '4 cards']], o, isHost)}
-      ${optionRow('Wrong Shanghai call', 'falseCallPenalty', [[0, 'No penalty'], [1, '1 card'], [2, '2 cards'], [3, '3 cards']], o, isHost)}
-    </div>` : ''}
+      ${optionRow('Shanghai calls', 'shanghaiCalls', [[true, 'On'], [false, 'Off']], { ...o, shanghaiCalls: callsOn(o) }, isHost)}
+      ${callsOn(o) ? `${optionRow('Shanghai penalty', 'shanghaiPenalty', [[2, '2 cards'], [3, '3 cards'], [4, '4 cards']], o, isHost)}
+      ${optionRow('Wrong Shanghai call', 'falseCallPenalty', [[0, 'No penalty'], [1, '1 card'], [2, '2 cards'], [3, '3 cards']], o, isHost)}` : ''}
+    </div>${isHost ? ruleSaveHTML(lobby) : ''}` : ''}
     </div>
     </div></div>
     <div class="lobby-foot"><div class="lobby-in">
@@ -1398,7 +1591,7 @@ function centerHTML(v, isWild) {
   }</div><span>${pileLabel}</span></div>`;
 
   const actions = [];
-  if (p && !p.out && v.players[v.turn]) {
+  if (p && !p.out && v.players[v.turn] && callsOn(v.options)) {
     if (myTurn && v.phase === 'play')
       actions.push(
         `<button class="shanghai-btn ${ui.armed ? 'armed' : ''}" data-act="arm">${ui.armed ? 'SHANGHAI! ✓' : 'SHANGHAI!'}</button>`
@@ -3583,7 +3776,7 @@ function rulesModal(o, bots = false) {
   return wrapModal(
     'How to play',
     `<div class="rules">
-    <p>Lowest score after ${ROUNDS.length} rounds wins. ${sameDeal ? `Everyone gets ${ROUNDS[0].deal} cards each round, and each` : 'Each'} round has a contract you must lay down before you can play on any piles.
+    <p>Lowest score after ${ROUNDS.length} rounds wins. ${o.deal === '10-12' ? 'Everyone gets 10 cards in rounds 1 to 4 and 12 after that, and each' : sameDeal ? `Everyone gets ${ROUNDS[0].deal} cards each round, and each` : 'Each'} round has a contract you must lay down before you can play on any piles.
     If players tie for the win, they play a tiebreaker: round ${ROUNDS.length} again, just them, until one of them wins.</p>
     <ul>${rounds}</ul>
     <h3>Around the table</h3>
@@ -3603,15 +3796,16 @@ function rulesModal(o, bots = false) {
     <ul><li>At the start of your turn you choose: <b>Take</b> (you take the discard) or <b>Let others buy</b>. You can only draw from the deck after letting others buy.</li>
     <li>If you allow it, everyone who can buy gets 10 seconds to say Buy or No (they can answer early, while you decide). If more than one says Buy, the card goes to whoever plays soonest after you. The buyer gets the card plus ${o.buyPenalty} from the deck.</li>
     <li>Changed your mind? Until someone gets the card, you can still take it, and anyone who answered can change their answer.</li>
-    <li>When a card is bought, the card underneath is live again (even if it had been Shanghai'd), and you choose again: take it, or allow buying.</li>
+    <li>When a card is bought, the card underneath is live again${callsOn(o) ? " (even if it had been Shanghai'd)" : ''}, and you choose again: take it, or allow buying.</li>
     <li>If nobody buys it, you can still take it, or draw from the deck.</li>
     <li>${o.buyLimit} buys per round. Once you've laid down you can't buy.</li></ul>
-    <h3>Shanghai!</h3>
+    ${callsOn(o) ? `    <h3>Shanghai!</h3>
     <ul><li>If anyone discards a card that could have gone on a pile, anyone else can hit <b>SHANGHAI!</b> before the next player draws. The discarder picks up ${o.shanghaiPenalty} cards and that card is dead.</li>
     <li>A card counts as playable if it fits on the end of a pile or could swap out a joker in a run (e.g. a 9 when there's 7, 8, joker, 10).</li>
     <li>Only the card just discarded can be a Shanghai. A card uncovered when someone buys the one on top doesn't count.</li>
     <li>Calling Shanghai when there isn't one ${o.falseCallPenalty ? `costs you ${o.falseCallPenalty} card${o.falseCallPenalty === 1 ? '' : 's'}` : 'costs nothing'}.</li>
-    <li>Want to get rid of a playable card on purpose? Before discarding, tap SHANGHAI! yourself. Your discard is declared dead: no penalty, but nobody can pick it up or buy it until another card covers it. (If the card couldn't actually go anywhere, it isn't a Shanghai: you'll get a heads-up and the card stays live.)</li></ul>
+    <li>Want to get rid of a playable card on purpose? Before discarding, tap SHANGHAI! yourself. Your discard is declared dead: no penalty, but nobody can pick it up or buy it until another card covers it. (If the card couldn't actually go anywhere, it isn't a Shanghai: you'll get a heads-up and the card stays live.)</li></ul>` : `<h3>Shanghai!</h3>
+    <ul><li>Shanghai calls are off in this game. Any discard can be taken or bought, even one that would fit on a pile.</li></ul>`}
     <h3>Swapping wild cards</h3>
     <ul><li>Once you've laid down, if a run on the table has a joker standing in for a card you hold, select that card and tap the run to swap it in. You take the joker.</li>
     <li>You have to play the joker you took before you can discard. Only runs, never sets.</li></ul>
@@ -5013,6 +5207,7 @@ const TOUR = [
       all their cards wins the round, and the lowest score after ${ROUNDS.length} rounds wins the game.`,
   },
   {
+    when: (v) => callsOn(v.options), // left out of a game with Shanghai calls off
     at: ['.shanghai-btn'],
     html: (v) => `<b>SHANGHAI!</b> If someone throws away a card that fits a pile on the table, tap this before the next player
       draws. They pick up ${v.options.shanghaiPenalty} extra cards.`,
@@ -5023,6 +5218,9 @@ const TOUR = [
       marks the dealer and <b class="buys-left">$</b> shows buys left. That's it. Have fun!`,
   },
 ];
+
+// The tour's steps in this game
+const tourSteps = () => TOUR.filter((t) => !t.when || !ui.snap?.view || t.when(ui.snap.view));
 
 // One-time tips: when each applies, and what it points at. The Shanghai one only asks the question, so it never
 // gives away whether the card really fits.
@@ -5040,7 +5238,7 @@ const TIPS = {
       Buy, the first in line gets it. You can change your answer until someone gets the card.`,
   },
   shanghai: {
-    when: (v) => v.phase === 'draw' && v.melds.length > 0 && lastLog(v, (e) => DISCARD_KINDS.includes(e.kind))?.seat !== v.you,
+    when: (v) => callsOn(v.options) && v.phase === 'draw' && v.melds.length > 0 && lastLog(v, (e) => DISCARD_KINDS.includes(e.kind))?.seat !== v.you,
     at: ['.shanghai-btn'],
     html: () => 'Does that card fit on a pile on the table? If it does, tap <b>SHANGHAI!</b> before the next player draws.',
   },
@@ -5109,14 +5307,14 @@ function placeGuide() {
     document.body.appendChild(layer);
   }
   const tour = ui.tour != null;
-  const item = tour ? TOUR[ui.tour] : TIPS[ui.tip];
+  const item = tour ? tourSteps()[ui.tour] : TIPS[ui.tip];
   const fresh = layer.dataset.showing !== showing;
   if (fresh) {
     layer.dataset.showing = showing;
     layer.className = tour ? 'tour' : 'tip';
-    const last = tour && ui.tour === TOUR.length - 1;
+    const last = tour && ui.tour === tourSteps().length - 1;
     const foot = tour
-      ? `<button class="guide-skip" data-guide="skip">Skip tour</button><span class="guide-steps">${ui.tour + 1} of ${TOUR.length}</span>
+      ? `<button class="guide-skip" data-guide="skip">Skip tour</button><span class="guide-steps">${ui.tour + 1} of ${tourSteps().length}</span>
         <button class="primary" data-guide="next">${last ? 'Play!' : 'Next'}</button>`
       : '<button class="guide-skip" data-guide="tipsOff">Turn off tips</button><button class="primary" data-guide="gotIt">Got it</button>';
     layer.innerHTML = `${tour ? '<div class="guide-block"></div>' : ''}<div class="guide-spot"></div>
@@ -5162,9 +5360,9 @@ function placeGuide() {
 function onGuideClick(e) {
   const act = e.target.closest('[data-guide]')?.dataset.guide;
   if (act === 'skip') stats.track('tour', { finished: false, step: ui.tour + 1 });
-  if (act === 'next' && ui.tour + 1 >= TOUR.length) stats.track('tour', { finished: true, step: TOUR.length });
+  if (act === 'next' && ui.tour + 1 >= tourSteps().length) stats.track('tour', { finished: true, step: tourSteps().length });
   if (act === 'tipsOff') stats.track('tips_off', { tip: ui.tip });
-  if (act === 'next') ui.tour = ui.tour + 1 < TOUR.length ? ui.tour + 1 : null;
+  if (act === 'next') ui.tour = ui.tour + 1 < tourSteps().length ? ui.tour + 1 : null;
   if (act === 'skip' || (act === 'next' && ui.tour == null)) {
     ui.tour = null;
     store.set('tourDone', true);
@@ -5188,6 +5386,7 @@ function startHost(solo) {
   ui.homeError = null;
   try {
     startSession(new HostSession({ name: ui.name, clientId, solo }));
+    applyLastRules();
   } catch (err) {
     ui.homeError = 'Could not start: ' + err.message;
     render();
@@ -5442,6 +5641,7 @@ function onClick(e) {
     case 'undo':
       ui.modal = null;
       if (act === 'start' || act === 'playAgain') ui.rulesOpen = false; // a new lobby starts with the house rules folded
+      if (act === 'start' && ui.snap?.isHost && ui.snap.lobby) rememberRules(ui.snap.lobby);
       send({ type: act });
       return render();
     case 'removeSeat':
@@ -5454,6 +5654,40 @@ function onClick(e) {
       render();
       if (ui.rulesOpen) document.querySelector('.house-rules')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       return;
+    case 'noop':
+      return;
+    case 'pickRules': {
+      const mine = t.dataset.key ? savedRules().find((r) => r.key === t.dataset.key) : null;
+      if (mine) useSavedRules(mine);
+      else if (t.dataset.id) send({ type: 'setRules', id: t.dataset.id });
+      return render();
+    }
+    case 'rulesSave':
+      ui.rulesEdit = { kind: 'save' };
+      return render();
+    case 'rulesRename':
+    case 'rulesRemove':
+      ui.rulesEdit = { kind: act === 'rulesRename' ? 'rename' : 'remove', key: t.dataset.key };
+      return render();
+    case 'rulesUpdate': {
+      const list = savedRules();
+      const r = list.find((x) => x.key === t.dataset.key);
+      if (!r) return render();
+      r.rules = rulesIn(ui.snap.lobby.options);
+      store.set('savedRules', list);
+      useSavedRules(r);
+      return render();
+    }
+    case 'rulesCancel':
+      ui.rulesEdit = null;
+      return render();
+    case 'rulesSaveYes': {
+      const sheet = document.getElementById('rules-sheet');
+      if (sheet) sheet.say(saveRulesAs(sheet.querySelector('[data-field="rulesName"]').value));
+      return;
+    }
+    case 'rulesRemoveYes':
+      return removeSavedRules(t.dataset.key);
     case 'setMode':
       send({ type: 'setMode', mode: t.dataset.mode });
       return render();
@@ -5578,7 +5812,10 @@ function onChange(e) {
   if (e.target.dataset.field === 'fbPhotos') return addFeedbackPhotos(e.target);
   if (e.target.dataset.field === 'cardPhoto') return startCardPhoto(e.target);
   const key = e.target.dataset.opt;
-  if (key) send({ type: 'setOption', key, value: JSON.parse(e.target.value) });
+  if (!key) return;
+  send({ type: 'setOption', key, value: JSON.parse(e.target.value) });
+  // changing a rule brings up Save these rules under the rows: make sure it's seen
+  document.querySelector('.rules-save')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 
 function onKey(e) {
@@ -5707,6 +5944,7 @@ function trackSnapshot(snap) {
       ...where,
       ...(where.computers ? { skill: botLevelFor(o) } : {}),
       decks: decksFor(o),
+      ...(snap.lobby && snap.lobby.rules ? { rules: snap.lobby.rules.changed ? 'own' : snap.lobby.rules.id } : {}),
     });
   }
   const done = ['roundOver', 'gameOver', 'tieVote'];
