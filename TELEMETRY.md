@@ -32,7 +32,7 @@ Every device in a game sends its own, so count games with `role` ≠ `joined`.
 | --- | --- | --- |
 | (page view) | the game opens | |
 | `open` | the game opens | `app` (browser / home screen), `device`, `returning`, `invite`, `savedGames` |
-| `game_start` | round 1 is dealt | `skill` (with computers), `decks, rules (the preset: default / liverpool / classic, saved, or own once changed; never a saved name)` |
+| `game_start` | round 1 is dealt | `skill` (with computers), `decks`, `rules` (the preset: default / liverpool / classic, `saved`, or `own` once changed; never a saved name) |
 | `game_resumed` | an unfinished game is opened again | `skill`, `decks` |
 | `round_end` | a round ends while you watch | `outcome` (you / person / computer / nobody went out), `roundMinutes`, `tiebreaker` |
 | `game_end` | the game is over | `result` (won / shared the win / lost), `tiebreaker` |
