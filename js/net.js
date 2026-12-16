@@ -179,14 +179,28 @@ export function joinRoom(code, { onOpen, onMessage, onStatus }) {
         if (p !== peer) return;
         if (e.type === 'peer-unavailable') status('no-host');
         else status('error', e.message || String(e));
+        if (conn && !conn.open) dropConn();
         retry();
       });
       p.on('disconnected', () => p === peer && !closed && !p.destroyed && p.reconnect());
     } else dial();
   };
 
+  // a dial that didn't get through (no host yet, or it never opened) is closed before the next one, or every retry
+  // while we wait leaves another connection open, still trying the relays, and a phone waiting a few minutes piles up
+  // dozens of them; then the one that matters, once the host is there, can't get through
+  const dropConn = () => {
+    const c = conn;
+    conn = null;
+    if (c)
+      try {
+        c.close();
+      } catch {}
+  };
+
   const dial = () => {
     if (closed) return;
+    if (conn && !conn.open) dropConn();
     const c = peer.connect(PREFIX + code, { reliable: true, serialization: 'json' });
     conn = c;
     // a link that never opens doesn't always report an error, so give up on it and dial again. Our own line to the
@@ -195,10 +209,7 @@ export function joinRoom(code, { onOpen, onMessage, onStatus }) {
     clearTimeout(dialTimer);
     dialTimer = setTimeout(() => {
       if (conn !== c || c.open) return;
-      conn = null;
-      try {
-        c.close();
-      } catch {}
+      dropConn();
       freshPeer();
       retry();
     }, SLOW_MS);
@@ -241,7 +252,7 @@ export function joinRoom(code, { onOpen, onMessage, onStatus }) {
   const onVisible = () => {
     if (document.visibilityState !== 'visible' || closed || connected) return;
     clearTimeout(dialTimer);
-    conn = null;
+    dropConn();
     freshPeer();
     clearTimeout(retryTimer);
     connect();
